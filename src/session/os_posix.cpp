@@ -640,6 +640,12 @@ Result<Spawned> spawn_detached(const std::vector<std::string>& args, std::chrono
     std::vector<char*> argv;
     for (auto& s : a) argv.push_back(s.data());
     argv.push_back(nullptr);
+    std::vector<std::string> base;
+    for (char** e = environ; e && *e; ++e) base.emplace_back(*e);
+    std::vector<std::string> env = detached_environment(args, std::move(base));
+    std::vector<char*> envp;
+    for (auto& s : env) envp.push_back(s.data());
+    envp.push_back(nullptr);
     rlimit rl{};
     int maxfd = 1024;
     if (::getrlimit(RLIMIT_NOFILE, &rl) == 0 && rl.rlim_cur != RLIM_INFINITY) {
@@ -672,7 +678,7 @@ Result<Spawned> spawn_detached(const std::vector<std::string>& args, std::chrono
             if (fd != keep) ::close(fd);
         }
         if (keep >= 0) ::fcntl(keep, F_SETFD, 0);
-        ::execve(exe, argv.data(), environ);
+        ::execve(exe, argv.data(), envp.data());
         ::_exit(127);
     }
     ::close(ready[1]);
@@ -812,7 +818,27 @@ void release_free_memory() {
 #endif
 }
 
+std::vector<std::string> detached_environment(const std::vector<std::string>& args, std::vector<std::string> env) {
+#if defined(__APPLE__)
+    if (args.size() < 2 || args[1] != "--session-host") return env;
+    for (const std::string& e : env) {
+        if (e.rfind("MallocSpaceEfficient=", 0) == 0) return env;   // the user's own setting
+    }
+    env.emplace_back("MallocSpaceEfficient=1");
+    env.emplace_back("KEEPTERM_HOST_MALLOC=1");
+#else
+    (void)args;
+#endif
+    return env;
+}
+
 bool host_process_setup() {
+#if defined(__APPLE__)
+    if (env("KEEPTERM_HOST_MALLOC") == "1") {
+        ::unsetenv("MallocSpaceEfficient");
+        ::unsetenv("KEEPTERM_HOST_MALLOC");
+    }
+#endif
     ::umask(077);
     ::signal(SIGPIPE, SIG_IGN);
     const std::string log = env("KEEPTERM_HOST_LOG");

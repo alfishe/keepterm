@@ -739,7 +739,7 @@ struct SnapshotCodec {
         w.u32(static_cast<uint32_t>(rows));
         std::vector<uint32_t> runs;
         for (std::size_t i = first; i < sb.size(); ++i) {
-            const Scrollback::Line& line = sb.line(i);
+            const Scrollback::LineView line = sb.line(i);
             const std::span<const Cell> cells = line.cells;
             w.u16(line.flags);
             w.varint(static_cast<uint32_t>(cells.size()));

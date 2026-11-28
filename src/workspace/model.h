@@ -82,6 +82,7 @@ struct Pane {
     // Transient.
     bool agent_resume_pending = false;         // set after a respawn reached HistoryRestored
     bool never_started = false;                // created in this run, no host yet: spawn, do not probe
+    bool agent_waiting = false;                // its agent waits for its user (set_pane_agent_waiting)
     RestoreStep restore = RestoreStep::None;
     BindState bind = BindState::Unbound;
     std::string endpoint;                      // host endpoint when bind == Ready

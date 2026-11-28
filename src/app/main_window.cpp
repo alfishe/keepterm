@@ -21,6 +21,7 @@
 #include <vector>
 
 #include "agents/capture.h"
+#include "agents/context.h"
 #include "agents/os_access.h"
 #include "agents/registry.h"
 #include "agents/session_files.h"
@@ -5057,6 +5058,9 @@ private:
                 f.res.valid != it->second.res.valid || f.res.cpu != it->second.res.cpu || f.pid != it->second.pid) {
                 changed = true;
             }
+            // An agent that asks its user something marks its tab, as a bell does.
+            const bool waiting = it->second.context && it->second.context->activity == static_cast<uint8_t>(agents::Activity::Waiting);
+            if (model().set_pane_agent_waiting(id, waiting, visible_and_focused(id))) attention();
             f = it->second;
         }
         // An account's limits are shared by its sessions: keep the newest report per agent.

@@ -153,7 +153,7 @@ std::span<const vt::Cell> TerminalLines::cells(uint64_t line, uint16_t& flags) c
     }
     const vt::Scrollback& sb = t_.scrollback();
     if (line < sb.first_abs_line()) return {};
-    const vt::Scrollback::Line& l = sb.line(static_cast<size_t>(line - sb.first_abs_line()));
+    const vt::Scrollback::LineView l = sb.line(static_cast<size_t>(line - sb.first_abs_line()));
     flags = l.flags;
     return l.cells;
 }

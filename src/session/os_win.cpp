@@ -716,6 +716,8 @@ void release_free_memory() {
     (void)HeapCompact(GetProcessHeap(), 0);
 }
 
+std::vector<std::string> detached_environment(const std::vector<std::string>&, std::vector<std::string> env) { return env; }
+
 bool host_process_setup() {
     ::SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX);
     // Among the last user processes to be asked at shutdown.

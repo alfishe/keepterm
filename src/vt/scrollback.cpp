@@ -5,24 +5,83 @@
 
 namespace kt::vt {
 
+std::size_t Scrollback::page_cells() const {
+    // A page is at most 1/256 of the budget, so the partly evicted oldest page and the partly
+    // filled newest one cost at most a sixteenth of it, and at most 8 cells per row of the line
+    // limit, so a short scrollback does not hold 64 KiB for a few rows.
+    std::size_t cells = std::min<std::size_t>(kMaxPageCells, std::size_t{limit_} * 8);
+    if (max_bytes_ != kNoByteLimit) cells = std::min(cells, max_bytes_ / 256 / sizeof(Cell));
+    return cells < 16 ? 0 : cells;
+}
+
+void Scrollback::store(Slot& s, std::span<const Cell> cells) {
+    const std::size_t n = cells.size();
+    s.n = static_cast<uint32_t>(n);
+    s.own.reset();
+    s.cells = nullptr;
+    if (n == 0) return;
+    // Rows up to an eighth of a page are packed: the room a row that does not fit leaves behind
+    // is under an eighth of a page. Only they are in pages, so the pages hold them in order.
+    const std::size_t per_page = page_cells();
+    if (per_page == 0 || n > per_page / 8) {
+        s.own = std::make_unique_for_overwrite<Cell[]>(n);
+        s.cells = s.own.get();
+        cap_bytes_ += n * sizeof(Cell);
+    } else {
+        if (pages_.empty() || pages_.back().cap != per_page || pages_.back().cap - pages_.back().used < n) {
+            Page fresh;
+            fresh.cap = static_cast<uint32_t>(per_page);
+            fresh.cells = std::make_unique_for_overwrite<Cell[]>(per_page);
+            cap_bytes_ += per_page * sizeof(Cell);
+            pages_.push_back(std::move(fresh));
+        }
+        Page& p = pages_.back();
+        s.cells = p.cells.get() + p.used;
+        p.used += static_cast<uint32_t>(n);
+        ++p.rows;
+    }
+    std::copy(cells.begin(), cells.end(), s.cells);
+}
+
+void Scrollback::release(Slot& s, bool front) {
+    if (s.own) {
+        cap_bytes_ -= std::size_t{s.n} * sizeof(Cell);
+    } else if (s.n > 0) {
+        Page& p = front ? pages_.front() : pages_.back();
+        if (!front) p.used -= s.n;   // the newest packed row's cells are the last handed out
+        if (--p.rows == 0) {
+            cap_bytes_ -= std::size_t{p.cap} * sizeof(Cell);
+            if (front) pages_.pop_front();
+            else pages_.pop_back();
+        }
+    }
+    s = Slot{};
+}
+
 void Scrollback::relayout(std::size_t cap) {
-    std::vector<Line> lines;
-    lines.reserve(cap);
-    for (std::size_t i = 0; i < count_; ++i) lines.push_back(std::move(line(i)));
-    // Storage of the slots that held no row (freed by evict_oldest) is gone with the old ring.
-    lines.resize(std::max(cap, count_));
-    ring_ = std::move(lines);
+    std::vector<Slot> slots;
+    slots.reserve(std::max(cap, count_));
+    for (std::size_t i = 0; i < count_; ++i) slots.push_back(std::move(slot(i)));
+    slots.resize(std::max(cap, count_));
+    ring_ = std::move(slots);
     head_ = 0;
-    cell_bytes_ = 0;
+}
+
+void Scrollback::repack() {
+    std::deque<Page> old;
+    old.swap(pages_);
     cap_bytes_ = 0;
-    for (const Line& l : ring_) count(l);
+    for (std::size_t i = 0; i < count_; ++i) {
+        Slot& s = slot(i);
+        std::unique_ptr<Cell[]> keep = std::move(s.own);   // the cells stay valid while copied
+        store(s, std::span<const Cell>(s.cells, s.n));
+    }
 }
 
 void Scrollback::evict_oldest() {
-    Line& l = ring_[head_];
-    forget(l);
-    std::vector<Cell>().swap(l.cells);
-    l.flags = 0;
+    Slot& s = ring_[head_];
+    cell_bytes_ -= std::size_t{s.n} * sizeof(Cell);
+    release(s, true);
     head_ = (head_ + 1) % ring_.size();
     --count_;
 }
@@ -42,24 +101,18 @@ void Scrollback::push(std::span<const Cell> cells, uint16_t flags) {
 
     if (count_ == ring_.size()) {
         // Full ring: double it (O(1) amortized) up to max_slots(), else the oldest row goes and
-        // its slot is reused.
+        // its slot takes the new row.
         const std::size_t cap = std::min(max_slots(), std::max<std::size_t>(16, ring_.size() * 2));
         if (cap > ring_.size()) {
             relayout(cap);
         } else {
-            // The oldest row goes; its slot (and storage) takes the new row.
-            head_ = (head_ + 1) % ring_.size();
-            --count_;
+            evict_oldest();
         }
     }
-    Line& slot = ring_[(head_ + count_) % ring_.size()];
-    forget(slot);
-    // A slot that held a longer row gives its storage back when more than a quarter would be
-    // spare, so the heap stays near the content the budget counts.
-    if (slot.cells.capacity() > n + n / 4) std::vector<Cell>().swap(slot.cells);
-    slot.cells.assign(cells.begin(), cells.begin() + static_cast<std::ptrdiff_t>(n));
-    slot.flags = flags;
-    count(slot);
+    Slot& s = ring_[(head_ + count_) % ring_.size()];
+    store(s, cells.first(n));
+    s.flags = flags;
+    cell_bytes_ += n * sizeof(Cell);
     ++count_;
     count_pushed();
     if (max_bytes_ != kNoByteLimit) enforce_bytes();
@@ -67,11 +120,11 @@ void Scrollback::push(std::span<const Cell> cells, uint16_t flags) {
 
 bool Scrollback::pop_newest(Line& out) {
     if (count_ == 0) return false;
-    Line& l = ring_[(head_ + count_ - 1) % ring_.size()];
-    forget(l);
-    out.cells.swap(l.cells);
-    out.flags = l.flags;
-    std::vector<Cell>().swap(l.cells);
+    Slot& s = slot(count_ - 1);
+    out.cells.assign(s.cells, s.cells + s.n);
+    out.flags = s.flags;
+    cell_bytes_ -= std::size_t{s.n} * sizeof(Cell);
+    release(s, false);
     --count_;
     --pushed_;
     return true;
@@ -81,6 +134,7 @@ void Scrollback::clear() {
     // Absolute line numbers keep counting: the cleared lines are gone, not renumbered.
     ring_.clear();
     ring_.shrink_to_fit();
+    std::deque<Page>().swap(pages_);
     head_ = 0;
     count_ = 0;
     cell_bytes_ = 0;
@@ -98,6 +152,8 @@ void Scrollback::shrink_to_limits() {
     while (count_ > slots) evict_oldest();
     relayout(std::min(ring_.size(), slots));
     if (max_bytes_ != kNoByteLimit) enforce_bytes();
+    // The page size follows the budget: the rows go into pages of the new size.
+    repack();
 }
 
 void Scrollback::set_limit(uint32_t limit) {

@@ -134,6 +134,11 @@ public:
     // From the host (CWD, PROCESS_INFO). `last_known` never replaces a stored value.
     void set_pane_cwd(PaneId, std::string cwd, CwdSource);
     void set_pane_attention(PaneId, Attention);
+    // The pane's agent waits for its user: a question, a form or a permission (Claude Code's pid
+    // file says "waiting"; the end of a turn is not waiting). Going into it marks the pane with
+    // Bell, as a terminal bell does, unless the user sees the pane (`seen`); staying in it or
+    // leaving it marks nothing. True when it marked.
+    bool set_pane_agent_waiting(PaneId, bool waiting, bool seen);
     WsResult<void> set_pane_private(PaneId, bool);            // the binder forwards it to the host
     WsResult<void> set_pane_read_only(PaneId, bool);          // the GUI refuses input to the pane
     WsResult<void> set_pane_shell(PaneId, std::optional<ShellSpec>);   // takes effect at the next spawn

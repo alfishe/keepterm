@@ -1102,7 +1102,7 @@ void Terminal::reflow_primary(GridSize old, GridSize size) {
         bool on_screen = false;
         uint16_t sy = 0;
         if (k < sbn) {
-            const Scrollback::Line& l = scrollback_.line(k);
+            const Scrollback::LineView l = scrollback_.line(k);
             cells = l.cells;
             f = l.flags;
         } else {
@@ -1253,7 +1253,7 @@ void Terminal::collect_tables() {
     rewrite_screen(primary_);
     if (alt_) rewrite_screen(*alt_);
     for (std::size_t i = 0; i < scrollback_.size(); ++i) {
-        for (Cell& c : scrollback_.line(i).cells) rewrite(c);
+        for (Cell& c : scrollback_.cells_mut(i)) rewrite(c);
     }
     link_ = link_map[link_];
     // The pen keeps its Style by value; re-intern it (no recursion: the table now has room).

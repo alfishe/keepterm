@@ -1289,6 +1289,16 @@ void Workspace::set_pane_attention(PaneId id, Attention a) {
     pane_changed(*p, field::kAttention, persistent);
 }
 
+bool Workspace::set_pane_agent_waiting(PaneId id, bool waiting, bool seen) {
+    check_thread();
+    Pane* p = pane_mut(id);
+    if (!p || p->agent_waiting == waiting) return false;
+    p->agent_waiting = waiting;
+    if (!waiting || seen || p->attention == Attention::Bell) return false;
+    set_pane_attention(id, Attention::Bell);
+    return true;
+}
+
 WsResult<void> Workspace::set_pane_private(PaneId id, bool on) {
     check_thread();
     Pane* p = pane_mut(id);

@@ -110,9 +110,17 @@ Result<Spawned> spawn_detached(const std::vector<std::string>& args, std::chrono
 // this host. POSIX: waits for the spawner's acknowledgement (two minutes at most).
 bool signal_ready(int64_t handle, std::string_view line);
 
+// The environment a detached child gets: `env` (NAME=value entries), and on macOS for a session
+// host (args[1] == "--session-host") the allocator's space-efficient mode, MallocSpaceEfficient=1,
+// with the marker KEEPTERM_HOST_MALLOC=1, unless MallocSpaceEfficient is set already. The default
+// macOS 27 allocator kept a flooded host's emptied regions dirty, about twice its live heap.
+std::vector<std::string> detached_environment(const std::vector<std::string>& args, std::vector<std::string> env);
+
 // Host process setup: no console, stdio to the null device (or to KEEPTERM_HOST_LOG), umask
-// 077, SIGPIPE ignored, Linux subreaper (basic containment). Returns true when the
-// subreaper is set.
+// 077, SIGPIPE ignored, Linux subreaper (basic containment); the allocator setting that
+// detached_environment added is taken out of the environment again (the allocator read it at
+// start), so the shell and its children do not inherit it. Returns true when the subreaper is
+// set.
 bool host_process_setup();
 
 // Gives the free memory the allocator keeps back to the OS (macOS malloc pressure relief, glibc

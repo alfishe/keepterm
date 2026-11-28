@@ -40,6 +40,17 @@ start a new empty `[Unreleased]`, and push the tag `vX.Y.Z`.
   <id> [--format text|raw|asciicast] [-o FILE]`: the text lines, the raw stream with its escape sequences, or an
   asciicast v2 recording for `asciinema play`, at the sizes the terminal had (sessions now store their size and every
   resize).
+- **Less memory per session under heavy output:** the scrollback packs its rows into shared pages instead of
+  one heap block per row, and the style, link and grapheme tables index their entries in one array instead
+  of a heap node per entry. A session host flooded with lines of every length held about twice its live heap
+  in allocator fragments. On macOS the session host also runs the allocator in its space-efficient mode
+  (MallocSpaceEfficient, unless you set it yourself; the shell does not inherit it): the default macOS 27
+  allocator kept the emptied regions dirty. After a heavy flood of output a host's footprint went from about
+  60 MiB (peak 75) to about 8 MiB, at the same throughput.
+- **A tab whose agent asks you something is marked:** when Claude Code waits for an answer (a question, a form, a
+  permission), the tab of a pane you do not see gets the "waiting for input" mark a bell gives, within a few seconds;
+  seeing the pane clears it. Claude Code sends no bell or notification to keepterm (it does not know the terminal), so
+  keepterm reads the state from Claude Code's session file. A turn that ends without a question marks nothing.
 - **Find in terminal: regular expressions and scrollbar ticks.** The find bar's `.*` toggle searches with a regular
   expression (PCRE2, case-insensitive, within each logical line; an invalid pattern says why); the matches show as ticks
   on the scrollbar, the current one taller, while the bar is open. No pattern can hang or crash the app: its length,

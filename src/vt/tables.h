@@ -9,10 +9,10 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <memory>
 #include <string>
 #include <string_view>
-#include <unordered_map>
 #include <vector>
 
 #include "vt/cell.h"
@@ -21,6 +21,54 @@ namespace kt::vt {
 
 struct StyleHash {
     std::size_t operator()(const Style& s) const;
+};
+
+// Hash index over a table's entries: open addressing with linear probing, at most half full.
+// One array of entry numbers and no allocation per entry, so a table that fills and is
+// collected again and again leaves no small blocks scattered in the heap between the
+// scrollback's rows (node-based maps did: a flooded session host held twice its live heap).
+// Entries are only added; a compaction rebuilds it.
+template <class Index>
+class FlatIndex {
+public:
+    static constexpr Index kEmpty = std::numeric_limits<Index>::max();   // never an entry number
+
+    // The slot for hash `h`: the one holding the entry `is(e)` accepts, or the empty one where
+    // it would go.
+    template <class Is>
+    std::size_t find(std::size_t h, Is&& is) const {
+        const std::size_t mask = slots_.size() - 1;
+        std::size_t i = h & mask;
+        while (slots_[i] != kEmpty && !is(slots_[i])) i = (i + 1) & mask;
+        return i;
+    }
+    Index at(std::size_t slot) const { return slots_[slot]; }
+    std::size_t slots() const { return slots_.size(); }
+
+    // Records entry `e` in `slot` (from find). `count` entries are in the table now, numbered
+    // 0..count-1, `hash(e)` hashes one; past half full the index grows and is refilled.
+    template <class Hash>
+    void insert(std::size_t slot, Index e, std::size_t count, Hash&& hash) {
+        if (count * 2 > slots_.size()) return rebuild(count, hash);
+        slots_[slot] = e;
+    }
+    // Sized for `count` entries (unique, numbered 0..count-1) and filled with them.
+    template <class Hash>
+    void rebuild(std::size_t count, Hash&& hash) {
+        std::size_t n = 16;
+        while (n < count * 2) n *= 2;
+        slots_.assign(n, kEmpty);
+        slots_.shrink_to_fit();
+        const std::size_t mask = n - 1;
+        for (std::size_t e = 0; e < count; ++e) {
+            std::size_t i = hash(static_cast<Index>(e)) & mask;
+            while (slots_[i] != kEmpty) i = (i + 1) & mask;
+            slots_[i] = static_cast<Index>(e);
+        }
+    }
+
+private:
+    std::vector<Index> slots_;
 };
 
 class StyleTable {
@@ -46,8 +94,11 @@ public:
     uint64_t version() const { return version_; }
 
 private:
+    std::size_t find(const Style& s) const;   // index_'s slot for s
+    void rebuild_index();
+
     std::vector<Style> entries_;
-    std::unordered_map<Style, uint16_t, StyleHash> index_;
+    FlatIndex<uint16_t> index_;   // kCapacity entries are 0..65534
     uint64_t version_ = 1;
     mutable Snapshot snap_;
 };
@@ -82,8 +133,11 @@ public:
     Snapshot snapshot() const;
 
 private:
+    std::size_t find(std::size_t h, std::string_view id, std::string_view uri) const;
+    void rebuild_index();
+
     std::vector<Link> entries_;
-    std::unordered_map<std::string, uint16_t> index_;  // key: id + '\0' + uri
+    FlatIndex<uint16_t> index_;   // at most kMaxLive + 1 entries: 0..65534
     std::size_t bytes_ = 0;                            // ids and URIs of the entries
     mutable Snapshot snap_;
 };
@@ -109,8 +163,11 @@ public:
     Snapshot snapshot() const;
 
 private:
+    std::size_t find(std::size_t h, std::u32string_view cps) const;
+    void rebuild_index();
+
     std::vector<std::u32string> entries_;
-    std::unordered_map<std::u32string, uint32_t> index_;
+    FlatIndex<uint32_t> index_;
     mutable Snapshot snap_;
 };
 

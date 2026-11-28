@@ -18,7 +18,7 @@ Outputs and the tools used for the committed copies:
                        --shift-texture-binding 1), validated with spirv-val (SPIRV-Tools v2026.4)
   gen/quad_dxbc.h      fxc.exe "Direct3D Shader Compiler 10.1", Windows SDK 10.0.26100.0,
                        /T vs_4_0 + ps_4_0 /O3 /Qstrip_reflect /Qstrip_debug (feature level 10_0)
-  gen/quad_metallib.h  Apple metal 32023.864 (Xcode 26.3), -std=macos-metal2.3
+  gen/quad_metallib.h  Apple metal 32023.922 (Xcode 27.2), -std=macos-metal2.3
                        -mmacosx-version-min=13.0 -fno-fast-math, then xcrun metallib
   gen/quad.metal       MSL 2.3 translation of quad.hlsl, maintained by hand next to it.
                        it was derived with SPIRV-Cross; when spirv-cross is installed,
