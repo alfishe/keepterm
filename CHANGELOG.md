@@ -7,6 +7,15 @@ start a new empty `[Unreleased]`, and push the tag `vX.Y.Z`.
 
 ## [Unreleased]
 
+- **Workspace backups for 14 days:** besides `workspace.json` and its one `.bak`, keepterm keeps gzip copies of earlier
+  workspace states (projects, tabs, splits, folders, agent sessions) in `workspace-backups/` of the state folder: at
+  most one per 5 minutes while the workspace changes (the last change of the 5 minutes is kept at their end), one at
+  quit and one at launch. Every copy of the last 14 days is kept, however many; the newest 10 stay whatever their age.
+  A damaged, empty or missing `workspace.json` is replaced at launch by the newest copy that loads. File → Restore
+  Workspace Backup… lists the copies with their project, tab and pane counts, the current state kept first so a restore
+  can be undone; Import Workspace State reads a `.json.gz` too. `general.workspace_backup_days` (0 = off, also in
+  Settings → General) and `general.workspace_backup_interval` set the period and the spacing. The gzip comes from zlib
+  1.3.2, vendored.
 - **History is stored by default:** every pane that is not private writes its output, text and commands to the history
   store; closing a pane archives its history (final screen and manifest) instead of deleting it. `--no-store` on the
   session host or `session.history = false` turns it off. Retention deletes nothing unless a `storage.*` limit is set.

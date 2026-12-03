@@ -5,6 +5,7 @@
 #include <functional>
 #include <set>
 
+#include "workspace/gzip.h"
 #include "workspace/paths.h"
 
 namespace kt::ws {
@@ -90,6 +91,14 @@ std::string file_stamp(std::int64_t unix_ms) {
     char buf[64];
     std::snprintf(buf, sizeof buf, "%04d%02u%02u-%02u%02u%02u", c.y, c.mo, c.d, c.h, c.mi, c.s);
     return buf;
+}
+
+std::optional<std::int64_t> parse_file_stamp(std::string_view t) {
+    if (t.size() != 15 || t[8] != '-') return std::nullopt;
+    std::string iso;
+    iso.append(t.substr(0, 4)).append("-").append(t.substr(4, 2)).append("-").append(t.substr(6, 2));
+    iso.append("T").append(t.substr(9, 2)).append(":").append(t.substr(11, 2)).append(":").append(t.substr(13, 2)).append("Z");
+    return parse_iso8601(iso);
 }
 
 namespace {
@@ -784,12 +793,143 @@ std::string StateStore::quarantine(const std::string& path) {
 void StateStore::clean_temp_files() {
     const std::string prefix = std::string(kStateFileName) + ".tmp-";
     const std::int64_t now = clock_.unix_ms();
-    for (const auto& f : fs_.list(dir_)) {
-        if (f.rfind(prefix, 0) != 0) continue;
-        const std::string p = path_join(dir_, f);
+    auto stale = [&](const std::string& p) {
         const auto m = fs_.mtime_unix_ms(p);
-        if (m && now - *m > 60'000) (void)fs_.remove(p);
+        return m && now - *m > 60'000;
+    };
+    for (const auto& f : fs_.list(dir_))
+        if (f.rfind(prefix, 0) == 0 && stale(path_join(dir_, f))) (void)fs_.remove(path_join(dir_, f));
+    const std::string bdir = backup_dir();
+    for (const auto& f : fs_.list(bdir))
+        if (f.find(".json.gz.tmp-") != std::string::npos && stale(path_join(bdir, f))) (void)fs_.remove(path_join(bdir, f));
+}
+
+namespace {
+constexpr std::string_view kBackupPrefix = "workspace-";
+constexpr std::string_view kBackupSuffix = ".json.gz";
+
+// "workspace-20261120-091502.json.gz" or "...-091502-3.json.gz".
+std::optional<BackupInfo> backup_of(const std::string& dir, const std::string& name) {
+    if (name.size() < kBackupPrefix.size() + 15 + kBackupSuffix.size() || name.rfind(kBackupPrefix, 0) != 0 ||
+        name.compare(name.size() - kBackupSuffix.size(), kBackupSuffix.size(), kBackupSuffix) != 0)
+        return std::nullopt;
+    const std::string_view mid =
+        std::string_view(name).substr(kBackupPrefix.size(), name.size() - kBackupPrefix.size() - kBackupSuffix.size());
+    const auto ms = parse_file_stamp(mid.substr(0, 15));
+    if (!ms) return std::nullopt;
+    BackupInfo b;
+    b.path = path_join(dir, name);
+    b.name = name;
+    b.saved_unix_ms = *ms;
+    if (mid.size() > 15) {
+        if (mid[15] != '-' || mid.size() < 17 || mid.size() > 22) return std::nullopt;
+        int n = 0;
+        for (char c : mid.substr(16)) {
+            if (c < '0' || c > '9') return std::nullopt;
+            n = n * 10 + (c - '0');
+        }
+        if (n < 2) return std::nullopt;
+        b.seq = n;
     }
+    return b;
+}
+}  // namespace
+
+std::vector<BackupInfo> StateStore::backups() {
+    std::vector<BackupInfo> out;
+    const std::string dir = backup_dir();
+    for (const auto& f : fs_.list(dir))
+        if (auto b = backup_of(dir, f)) out.push_back(std::move(*b));
+    std::sort(out.begin(), out.end(), [](const BackupInfo& a, const BackupInfo& b) {
+        return a.saved_unix_ms != b.saved_unix_ms ? a.saved_unix_ms > b.saved_unix_ms : a.seq > b.seq;
+    });
+    return out;
+}
+
+WsResult<std::string> StateStore::write_backup(std::string_view bytes) {
+    const std::string dir = backup_dir();
+    if (auto r = fs_.make_private_dir(dir); !r) return Unexpected(r.error());
+    // The same state as the newest backup (a launch after a quit): nothing new to keep.
+    if (const auto all = backups(); !all.empty())
+        if (auto last = read_backup(all.front().path); last && *last == bytes) return all.front().path;
+    const std::string gz = gzip_compress(bytes);
+    if (gz.empty()) return ws_error(WsErrc::Io, "the backup could not be compressed", dir);
+    const std::string base = path_join(dir, std::string(kBackupPrefix) + timestamp());
+    std::string path = base + std::string(kBackupSuffix);
+    for (int n = 2; fs_.exists(path); ++n) path = base + "-" + std::to_string(n) + std::string(kBackupSuffix);
+    if (auto r = fs_.write_atomic(path, gz); !r) return Unexpected(r.error());
+    (void)prune_backups();
+    return path;
+}
+
+std::size_t StateStore::prune_backups() {
+    const std::vector<BackupInfo> all = backups();
+    const std::int64_t cutoff = clock_.unix_ms() - policy_.keep_ms;
+    std::size_t removed = 0;
+    for (std::size_t i = policy_.keep_min; i < all.size(); ++i)
+        if (all[i].saved_unix_ms < cutoff && fs_.remove(all[i].path)) ++removed;
+    return removed;
+}
+
+WsResult<std::string> StateStore::read_backup(const std::string& path) {
+    ReadResult r = fs_.read(path);
+    if (r.status == ReadStatus::Missing) return ws_error(WsErrc::NotFound, "the backup does not exist", path);
+    if (r.status != ReadStatus::Ok) return ws_error(WsErrc::Io, "the backup cannot be read", r.error);
+    if (!is_gzip(r.data)) return std::move(r.data);
+    auto text = gzip_decompress(r.data, kMaxStateFileSize);
+    if (!text) return ws_error(WsErrc::StateCorrupt, "the backup is damaged", path);
+    return std::move(*text);
+}
+
+std::vector<BackupInfo> thin_backups(const std::vector<BackupInfo>& newest_first, std::int64_t now, std::int64_t all_ms) {
+    constexpr std::int64_t kHour = 3600 * 1000;
+    std::vector<BackupInfo> out;
+    std::optional<std::int64_t> last_hour;
+    for (const BackupInfo& b : newest_first) {
+        if (b.saved_unix_ms >= now - all_ms) {
+            out.push_back(b);
+            continue;
+        }
+        const std::int64_t hour = b.saved_unix_ms >= 0 ? b.saved_unix_ms / kHour : (b.saved_unix_ms - kHour + 1) / kHour;
+        if (last_hour && *last_hour == hour) continue;
+        last_hour = hour;
+        out.push_back(b);
+    }
+    return out;
+}
+
+StateSummary summarize(const StateSnapshot& s) {
+    StateSummary out;
+    out.projects = s.projects.size();
+    for (const ProjectWorkspace& w : s.workspaces) out.tabs += w.tabs.size();
+    out.panes = s.panes.size();
+    return out;
+}
+
+bool StateStore::restore_newest(LoadOutcome& out) {
+    struct Candidate {
+        std::int64_t at;
+        std::string path;
+    };
+    std::vector<Candidate> c;
+    for (const BackupInfo& b : backups()) c.push_back({b.saved_unix_ms, b.path});
+    if (fs_.exists(backup_file())) c.push_back({fs_.mtime_unix_ms(backup_file()).value_or(0), backup_file()});
+    // Newest first; the archive before workspace.json.bak at the same time.
+    std::stable_sort(c.begin(), c.end(), [](const Candidate& a, const Candidate& b) { return a.at > b.at; });
+    for (const Candidate& k : c) {
+        auto text = read_backup(k.path);
+        if (!text) continue;
+        auto parsed = parse_state(*text, rng_);
+        if (!parsed) continue;
+        out.state = std::move(parsed->state);
+        out.repairs = std::move(parsed->repairs);
+        out.file_schema = parsed->file_schema;
+        out.status = LoadStatus::RestoredFromBackup;
+        out.read_only = parsed->newer_schema;
+        out.restored_from = k.path;
+        return true;
+    }
+    return false;
 }
 
 LoadOutcome StateStore::load(std::string_view home, const std::function<std::vector<LegacyPane>()>& legacy,
@@ -810,6 +950,12 @@ LoadOutcome StateStore::load(std::string_view home, const std::function<std::vec
         return out;
     }
     if (r.status == ReadStatus::Missing || trim(r.data).empty()) {
+        // A file that vanished or was cut to nothing (a crash, a full disk): the newest backup.
+        if (restore_newest(out)) {
+            out.notice = std::string("The workspace file was ") + (r.status == ReadStatus::Missing ? "missing" : "empty") +
+                         " and was restored from the backup " + out.restored_from + ".";
+            return out;
+        }
         std::vector<LegacyPane> panes;
         if (r.status == ReadStatus::Missing && legacy) panes = legacy();
         if (!panes.empty()) {
@@ -834,24 +980,17 @@ LoadOutcome StateStore::load(std::string_view home, const std::function<std::vec
         } else {
             out.status = LoadStatus::Loaded;
             (void)fs_.write_atomic(backup_file(), r.data);   // the last file known to load
+            if (policy_.keep_ms > 0) (void)write_backup(r.data);
         }
         return out;
     }
     // Corrupt: keep it aside, never overwrite it.
     out.corrupt_file = quarantine(file());
     const std::string shown = out.corrupt_file.empty() ? file() : out.corrupt_file;
-    ReadResult b = fs_.read(backup_file());
-    if (b.status == ReadStatus::Ok) {
-        if (auto pb = parse_state(b.data, rng_)) {
-            out.state = std::move(pb->state);
-            out.repairs = std::move(pb->repairs);
-            out.file_schema = pb->file_schema;
-            out.status = LoadStatus::RestoredFromBackup;
-            out.read_only = pb->newer_schema;
-            out.notice = "The workspace file was damaged and was restored from the backup. The damaged file was kept as " +
-                         shown + ".";
-            return out;
-        }
+    if (restore_newest(out)) {
+        out.notice = "The workspace file was damaged and was restored from the backup " + out.restored_from +
+                     ". The damaged file was kept as " + shown + ".";
+        return out;
     }
     out.state = default_state(rng_, home);
     out.status = LoadStatus::ResetAfterCorrupt;

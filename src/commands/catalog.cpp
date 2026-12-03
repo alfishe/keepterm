@@ -631,6 +631,9 @@ void add_app(CommandRegistry& r) {
            h([](ICommandTarget& t, CommandContext&) { return t.export_workspace(); }));
     simple("workspace.import", "Import Workspace State\xE2\x80\xA6", "Load a workspace state file in place of the current workspace",
            h([](ICommandTarget& t, CommandContext&) { return t.import_workspace(); }));
+    simple("workspace.restore_backup", "Restore Workspace Backup\xE2\x80\xA6",
+           "Go back to an earlier state of the projects, tabs and splits",
+           h([](ICommandTarget& t, CommandContext&) { return t.restore_workspace_backup(); }));
     simple("session.overview", "Sessions\xE2\x80\xA6", "Every pane's session per project, and the live sessions no tab shows",
            h([](ICommandTarget& t, CommandContext&) { return t.show_sessions(); }));
     simple("session.history", "Session History", "Every session, live and closed: find, restore, resume, tag",

@@ -5,6 +5,11 @@
 // thread and hands the bytes to the writer. A session id swap skips the debounce. Identical
 // content is not written again. Write errors retry after 2 s, 4 s, ... 60 s.
 //
+// The archive (backup_interval_ms > 0): a written state that differs from the last archived one
+// goes to StateStore::write_backup at once when the interval since the last archive has passed,
+// else at its end (the newest state then), and at flush() whatever the interval. So a state lives
+// in the archive at most one interval after it was written, and a burst of saves costs one copy.
+//
 // Threads: poll(), flush() and every other call on the UI thread. The writer is a worker thread
 // (Mode::Thread) or runs inside poll() (Mode::Inline, tests). With a Poster the scheduler also
 // runs a timer thread that posts poll() to the UI loop at the deadline, so the UI needs no timer.
@@ -37,6 +42,8 @@ struct PersistOptions {
     Poster post;   // optional: timer thread that posts poll()
     // UI thread, after each successful write (the runtime retires the old per-window files after the first).
     std::function<void()> on_written;
+    // The shortest time between two archived states; 0 = no archive.
+    std::int64_t backup_interval_ms = 0;
 };
 
 enum class PersistState : std::uint8_t { Clean, Dirty, Writing, Failed };
@@ -66,6 +73,9 @@ public:
     std::uint64_t generation() const { return gen_; }
     std::uint64_t written_generation() const { return written_gen_.load(); }
     int writes() const { return writes_.load(); }
+    int backups() const { return backups_.load(); }
+    // Applies a new archive interval (config change); 0 stops archiving.
+    void set_backup_interval(std::int64_t ms);
     std::string last_error() const;
 
 private:
@@ -74,6 +84,8 @@ private:
         bool ok = false;
         std::string error;
         std::size_t hash = 0;
+        std::string bytes;      // what was written
+        bool backup = false;    // an archive job, not the state file
     };
     void on_changes(std::span<const Change> changes);
     void mark_dirty(bool immediate);
@@ -82,7 +94,11 @@ private:
     void timer_loop();
     void kick_timer();
     void collect();
-    void finish_write(const WriteResult& r);
+    void finish_write(WriteResult& r);
+    void finish_backup(const WriteResult& r);
+    bool backup_wanted() const;
+    bool busy() const;
+    void queue_backup(bool sync);
 
     Workspace& ws_;
     StateStore& store_;
@@ -102,6 +118,13 @@ private:
     std::size_t last_hash_ = 0;
     bool have_hash_ = false;
     std::string last_error_;
+    // The archive (UI thread).
+    std::string last_bytes_;              // the last state written
+    std::size_t backup_hash_ = 0;         // content hash of the last archived state
+    bool have_backup_hash_ = false;
+    std::int64_t backup_at_ = -1;         // steady ms an archive is due; -1 = none
+    std::int64_t last_backup_ = 0;        // steady ms of the last archive attempt
+    bool backed_up_once_ = false;
 
     // Shared with the writer and the timer.
     mutable std::mutex mu_;
@@ -110,6 +133,7 @@ private:
         std::uint64_t gen;
         std::string bytes;
         std::size_t hash;
+        bool backup = false;
     };
     std::optional<Job> pending_;
     bool writing_ = false;
@@ -118,6 +142,7 @@ private:
     std::timed_mutex write_mu_;           // one write at a time (worker or flush)
     std::atomic<std::uint64_t> written_gen_{0};
     std::atomic<int> writes_{0};
+    std::atomic<int> backups_{0};
     std::thread worker_, timer_;
     std::condition_variable timer_cv_;
     std::int64_t timer_deadline_ = -1;   // under mu_

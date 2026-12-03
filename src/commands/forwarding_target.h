@@ -70,6 +70,9 @@ public:
     Status restore_last_workspace() override { return inner_ ? inner_->restore_last_workspace() : no("restore last workspace"); }
     Status export_workspace() override { return inner_ ? inner_->export_workspace() : no("export workspace"); }
     Status import_workspace() override { return inner_ ? inner_->import_workspace() : no("import workspace"); }
+    Status restore_workspace_backup() override {
+        return inner_ ? inner_->restore_workspace_backup() : no("restore a workspace backup");
+    }
     Status show_sessions() override { return inner_ ? inner_->show_sessions() : no("sessions overview"); }
     Status show_session_history() override { return inner_ ? inner_->show_session_history() : no("session history"); }
     Status reveal_in_history(std::string_view id) override { return inner_ ? inner_->reveal_in_history(id) : no("session history"); }

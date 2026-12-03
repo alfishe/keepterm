@@ -25,6 +25,7 @@ std::vector<PaneDef> build() {
                           {"sessions.restart_dead_sessions", "Restart exited sessions", "Start a new shell in restored panes whose program had exited."},
                           {"sessions.show_outdated_badge", "Mark outdated sessions", "A badge on panes restored from an older keepterm."},
                           {"sessions.report_orphans", "Report orphaned processes", ""},
+                          {"general.workspace_backup_days", "Keep workspace backups, days", "Earlier tabs and splits. 0: none.", C::Stepper, 1},
                       }},
                      {"Closing",
                       {

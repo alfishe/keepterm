@@ -40,6 +40,7 @@
 #include "config/config.h"
 #include "config/service.h"
 #include "platform/paths.h"
+#include "workspace/gzip.h"
 #include "workspace/paths.h"
 #include "platform_gui/appearance.h"
 #include "render/render_select.h"
@@ -3134,27 +3135,108 @@ public:
 
     cmd::Status import_workspace() override {
         path_dialog(std::string(ui::tr("Import Workspace State")),
-                    std::string(ui::tr("A workspace state file (exported, or a workspace.json) takes the place of the current workspace; "
-                                       "the current sessions keep running, detached.")),
+                    std::string(ui::tr("A workspace state file (exported, a workspace.json, or a .json.gz backup) takes the place of the "
+                                       "current workspace; the current sessions keep running, detached.")),
                     "~/", std::string(ui::tr("Import")), [this](const std::string& path) {
                         auto rd = preset_fs().read(path);
                         if (rd.status != ws::ReadStatus::Ok) {
                             toast(std::string(ui::tr("The file could not be read")), rd.status == ws::ReadStatus::Missing ? path : rd.error);
                             return;
                         }
-                        auto parsed = ws::parse_state(rd.data, ws::system_random());
-                        if (!parsed) {
-                            toast(std::string(ui::tr("Not a workspace state file")), parsed.error().message);
-                            return;
+                        if (ws::is_gzip(rd.data)) {
+                            auto text = ws::gzip_decompress(rd.data, ws::kMaxStateFileSize);
+                            if (!text) {
+                                toast(std::string(ui::tr("The file is damaged")), path);
+                                return;
+                            }
+                            rd.data = std::move(*text);
                         }
-                        const ws::Preset p = preset_of_state(&parsed->state, "import");
-                        if (p.projects.empty()) {
-                            toast(std::string(ui::tr("The file has no projects or tabs")), path);
-                            return;
-                        }
-                        replace_workspace(p, std::string(ui::tr("Workspace state imported")));
+                        replace_with_state_text(rd.data, path, std::string(ui::tr("Workspace state imported")));
                     });
         return {};
+    }
+
+    // A state file's text in place of the current workspace (import, backups).
+    void replace_with_state_text(const std::string& text, const std::string& path, const std::string& done) {
+        auto parsed = ws::parse_state(text, ws::system_random());
+        if (!parsed) {
+            toast(std::string(ui::tr("Not a workspace state file")), parsed.error().message);
+            return;
+        }
+        const ws::Preset p = preset_of_state(&parsed->state, "import");
+        if (p.projects.empty()) {
+            toast(std::string(ui::tr("The file has no projects or tabs")), path);
+            return;
+        }
+        replace_workspace(p, done);
+    }
+
+    // The archive of earlier states (newest first; older than a day, one per hour). The current
+    // state goes to the archive first, so a restore can itself be undone from the same list.
+    cmd::Status restore_workspace_backup() override {
+        if (!rt_) return {};
+        (void)rt_->persistence().flush();
+        const auto now = static_cast<std::uint64_t>(
+            std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count());
+        const auto list = ws::thin_backups(rt_->store().backups(), static_cast<std::int64_t>(now));
+        if (list.empty()) {
+            toast(std::string(ui::tr("No workspace backups yet")),
+                  std::string(ui::tr("Earlier states are kept while the workspace changes, at most one per 5 minutes")));
+            return {};
+        }
+        auto id = std::make_shared<ui::WidgetId>(0);
+        auto col = ui::column("backups", 4);
+        ui::Button* first = nullptr;
+        const history::Clock clock;
+        for (const ws::BackupInfo& b : list) {
+            std::string summary = std::string(ui::tr("cannot be read"));
+            if (auto text = rt_->store().read_backup(b.path))
+                if (auto parsed = ws::parse_state(*text, ws::system_random())) {
+                    const ws::StateSummary sm = ws::summarize(parsed->state);
+                    summary = std::to_string(sm.projects) + " " + std::string(sm.projects == 1 ? ui::tr("project") : ui::tr("projects")) +
+                              ", " + std::to_string(sm.tabs) + " " + std::string(sm.tabs == 1 ? ui::tr("tab") : ui::tr("tabs")) + ", " +
+                              std::to_string(sm.panes) + " " + std::string(sm.panes == 1 ? ui::tr("pane") : ui::tr("panes"));
+                }
+            auto r = ui::row("backup", 8);
+            r->style().align_items = ui::LayoutStyle::Align::Center;
+            auto btn = std::make_unique<ui::Button>(history::when_text(clock, static_cast<std::uint64_t>(b.saved_unix_ms), now),
+                                                    std::function<void()>{}, ui::Button::Kind::secondary, "restore");
+            const std::string path = b.path;
+            btn->set_on_click([this, id, path] {
+                if (*id) uiw_->close_overlay(*id);
+                p_.loop().post([this, path] { restore_backup_file(path); });
+            });
+            btn->style().min_w = 160;
+            if (!first) first = btn.get();
+            r->add(std::move(btn));
+            auto l = std::make_unique<ui::Label>(summary, ui::TextStyle::small, ui::Tone::muted);
+            l->style().shrink = 1;
+            r->add(std::move(l));
+            col->add(std::move(r));
+        }
+        auto scroll = std::make_unique<ui::ScrollView>(std::move(col), "backups_scroll");
+        scroll->style().height = std::min(380.0f, 34.0f * static_cast<float>(list.size()));
+        scroll->style().clip = true;
+        ui::DialogSpec d;
+        d.title = std::string(ui::tr("Restore Workspace Backup"));
+        d.message = std::string(ui::tr("The state you choose takes the place of the current workspace; the current sessions keep running, "
+                                       "detached, and the current state stays in this list."));
+        d.body = std::move(scroll);
+        d.width = 480;
+        d.buttons.push_back({std::string(ui::tr("Close")), {}, ui::Button::Kind::secondary, true, true});
+        *id = ui::show_dialog(*uiw_, std::move(d));
+        if (first) uiw_->set_focus(first, true);
+        return {};
+    }
+
+    void restore_backup_file(const std::string& path) {
+        if (!rt_) return;
+        auto text = rt_->store().read_backup(path);
+        if (!text) {
+            toast(std::string(ui::tr("The backup could not be read")), text.error().message);
+            return;
+        }
+        replace_with_state_text(*text, path, std::string(ui::tr("Workspace backup restored")));
     }
 
     cmd::Status manage_workspaces() override {
@@ -4276,7 +4358,7 @@ private:
             return false;
         };
         adapter_->set_hooks(std::move(h));
-        // Close of a pane that runs a program asks first (PROCESS_INFO foreground, FR-WS busy).
+        // Close of a pane that runs a program asks first (PROCESS_INFO foreground, the busy rule).
         m.set_busy_probe([core = &core_](const ws::Pane& p) {
             MainWindow* w = core->owner();
             return w && !w->running_program(p).empty();
@@ -5343,6 +5425,7 @@ private:
               {"Restore Last Workspace", "workspace.restore_last"},
               {"Export Workspace State\xE2\x80\xA6", "workspace.export"},
               {"Import Workspace State\xE2\x80\xA6", "workspace.import"},
+              {"Restore Workspace Backup\xE2\x80\xA6", "workspace.restore_backup"},
               {nullptr, nullptr},
               {"Split Right", "pane.split_right"},
               {"Split Down", "pane.split_down"},

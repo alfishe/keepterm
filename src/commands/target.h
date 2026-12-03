@@ -141,6 +141,7 @@ public:
     // The workspace state file: write a copy / load one in place of the current workspace.
     virtual Status export_workspace() { return no("export workspace"); }
     virtual Status import_workspace() { return no("import workspace"); }
+    virtual Status restore_workspace_backup() { return no("restore a workspace backup"); }
     // The sessions overview: every pane per project and the live sessions no pane shows.
     virtual Status show_sessions() { return no("sessions overview"); }
     // The Session History window: every session, live and closed.

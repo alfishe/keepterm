@@ -45,10 +45,30 @@ void PersistScheduler::mark_dirty(bool immediate) {
 }
 
 std::optional<std::int64_t> PersistScheduler::next_deadline() const {
-    if (read_only_ || !dirty_) return std::nullopt;
-    if (failed_) return retry_at_;
-    if (immediate_) return last_change_;
-    return std::min(last_change_ + opts_.idle_ms, first_dirty_ + opts_.max_delay_ms);
+    std::optional<std::int64_t> d;
+    if (!read_only_ && dirty_) {
+        if (failed_) d = retry_at_;
+        else if (immediate_) d = last_change_;
+        else d = std::min(last_change_ + opts_.idle_ms, first_dirty_ + opts_.max_delay_ms);
+    }
+    if (backup_at_ >= 0) d = d ? std::min(*d, backup_at_) : backup_at_;
+    return d;
+}
+
+bool PersistScheduler::backup_wanted() const {
+    return opts_.backup_interval_ms > 0 && !last_bytes_.empty() && (!have_backup_hash_ || backup_hash_ != last_hash_);
+}
+
+bool PersistScheduler::busy() const {
+    std::lock_guard lock(mu_);
+    return writing_ || pending_.has_value();
+}
+
+void PersistScheduler::set_backup_interval(std::int64_t ms) {
+    opts_.backup_interval_ms = std::max<std::int64_t>(ms, 0);
+    if (!backup_wanted()) backup_at_ = -1;
+    else if (backed_up_once_) backup_at_ = std::max(clock_.steady_ms(), last_backup_ + opts_.backup_interval_ms);
+    kick_timer();
 }
 
 void PersistScheduler::kick_timer() {
@@ -93,10 +113,47 @@ void PersistScheduler::collect() {
         r = std::move(result_);
         result_.reset();
     }
-    if (r) finish_write(*r);
+    if (r) {
+        if (r->backup) finish_backup(*r);
+        else finish_write(*r);
+    }
 }
 
-void PersistScheduler::finish_write(const WriteResult& r) {
+void PersistScheduler::finish_backup(const WriteResult& r) {
+    last_backup_ = clock_.steady_ms();
+    backed_up_once_ = true;
+    if (r.ok) {
+        backup_hash_ = r.hash;
+        have_backup_hash_ = true;
+    }
+    // A newer state written meanwhile (or this one, after a failure) is due one interval on.
+    backup_at_ = backup_wanted() ? last_backup_ + opts_.backup_interval_ms : -1;
+    kick_timer();
+}
+
+void PersistScheduler::queue_backup(bool sync) {
+    backup_at_ = -1;
+    Job job{gen_, last_bytes_, last_hash_, true};
+    if (sync || opts_.mode == PersistOptions::Mode::Inline) {
+        WriteResult r{job.gen, false, {}, job.hash, {}, true};
+        {
+            std::unique_lock wl(write_mu_, std::defer_lock);
+            if (wl.try_lock_for(std::chrono::milliseconds(1000))) {
+                r.ok = store_.write_backup(job.bytes).has_value();
+                backups_.fetch_add(1);
+            }
+        }
+        finish_backup(r);
+        return;
+    }
+    {
+        std::lock_guard lock(mu_);
+        pending_ = std::move(job);
+    }
+    cv_.notify_all();
+}
+
+void PersistScheduler::finish_write(WriteResult& r) {
     if (r.ok) {
         written_gen_.store(std::max(written_gen_.load(), r.gen));
         last_hash_ = r.hash;
@@ -104,6 +161,10 @@ void PersistScheduler::finish_write(const WriteResult& r) {
         failed_ = false;
         retry_delay_ = 0;
         last_error_.clear();
+        last_bytes_ = std::move(r.bytes);
+        if (backup_wanted() && backup_at_ < 0)
+            backup_at_ = backed_up_once_ ? std::max(clock_.steady_ms(), last_backup_ + opts_.backup_interval_ms)
+                                         : clock_.steady_ms();
         if (opts_.on_written) opts_.on_written();
     } else {
         failed_ = true;
@@ -119,12 +180,15 @@ void PersistScheduler::finish_write(const WriteResult& r) {
 void PersistScheduler::poll() {
     collect();
     const auto d = next_deadline();
-    if (!d || clock_.steady_ms() < *d) return;
-    {
-        std::lock_guard lock(mu_);
-        if (writing_ || pending_) return;   // one at a time; the next poll writes the rest
-    }
-    (void)write_now(false);
+    const std::int64_t now = clock_.steady_ms();
+    if (!d || now < *d) return;
+    if (busy()) return;   // one at a time; the next poll writes the rest
+    const bool file_due = !read_only_ && dirty_ &&
+                          (failed_ ? now >= retry_at_
+                                   : immediate_ || now >= std::min(last_change_ + opts_.idle_ms, first_dirty_ + opts_.max_delay_ms));
+    if (file_due) (void)write_now(false);
+    // Inline, the write above is done and may have made an archive due; a queued write is busy.
+    if (backup_at_ >= 0 && clock_.steady_ms() >= backup_at_ && !busy()) queue_backup(false);
 }
 
 WsResult<void> PersistScheduler::write_now(bool sync) {
@@ -140,7 +204,7 @@ WsResult<void> PersistScheduler::write_now(bool sync) {
     }
     std::string bytes = serialize_state(ws_.state(), opts_.writer, clock_.unix_ms());
     if (sync || opts_.mode == PersistOptions::Mode::Inline) {
-        WriteResult r{gen, false, {}, hash};
+        WriteResult r{gen, false, {}, hash, bytes, false};
         WsResult<void> res = ws_error(WsErrc::Io, "a write is still running");
         {
             std::unique_lock wl(write_mu_, std::defer_lock);
@@ -172,13 +236,21 @@ void PersistScheduler::writer_loop() {
         pending_.reset();
         writing_ = true;
         lock.unlock();
-        WriteResult r{job.gen, false, {}, job.hash};
+        WriteResult r{job.gen, false, {}, job.hash, {}, job.backup};
         {
             std::lock_guard wl(write_mu_);
-            auto res = store_.write(job.bytes);
-            writes_.fetch_add(1);
-            r.ok = res.has_value();
-            if (!r.ok) r.error = res.error().message + (res.error().detail.empty() ? "" : ": " + res.error().detail);
+            if (job.backup) {
+                auto res = store_.write_backup(job.bytes);
+                backups_.fetch_add(1);
+                r.ok = res.has_value();
+                if (!r.ok) r.error = res.error().message;
+            } else {
+                auto res = store_.write(job.bytes);
+                writes_.fetch_add(1);
+                r.ok = res.has_value();
+                if (!r.ok) r.error = res.error().message + (res.error().detail.empty() ? "" : ": " + res.error().detail);
+                if (r.ok) r.bytes = std::move(job.bytes);
+            }
         }
         lock.lock();
         writing_ = false;
@@ -200,8 +272,8 @@ WsResult<void> PersistScheduler::flush() {
     {
         std::lock_guard lock(mu_);
         if (pending_) {
-            pending_.reset();   // superseded by the write below
-            queued = true;
+            queued = !pending_->backup;   // a state write is superseded by the write below
+            pending_.reset();             // an archive job is redone below
         }
     }
     // Wait for a running write so its result is in before deciding.
@@ -210,9 +282,14 @@ WsResult<void> PersistScheduler::flush() {
         if (wl.try_lock_for(std::chrono::milliseconds(1000))) wl.unlock();
     }
     collect();
-    if (!dirty_ && !queued && !failed_) return {};
-    if (queued) have_hash_ = false;   // the dropped job never landed
-    return write_now(true);
+    WsResult<void> res;
+    if (dirty_ || queued || failed_) {
+        if (queued) have_hash_ = false;   // the dropped job never landed
+        res = write_now(true);
+    }
+    // Quit: the last state goes to the archive whatever the interval.
+    if (backup_wanted()) queue_backup(true);
+    return res;
 }
 
 void PersistScheduler::set_read_only(bool ro, int file_schema) {

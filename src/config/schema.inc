@@ -27,6 +27,10 @@ KT_KEY(general_language, "general.language", String, "system", NoRange, Restart,
        "UI language: \"system\" or a BCP 47 tag.")
 KT_KEY(general_read_macterm_projects, "general.read_macterm_projects", Bool, true, NoRange, Live, "",
        false, "macOS: also read Macterm's project files (~/.config/macterm/projects), never writing them.")
+KT_KEY(general_workspace_backup_days, "general.workspace_backup_days", Int, 14, Range(0, 3650), Live, "general", false,
+       "Days that gzip copies of earlier workspace states are kept, however many there are; 0 = none.")
+KT_KEY(general_workspace_backup_interval, "general.workspace_backup_interval", Duration, "5m", Range("1m", "24h"), Live, "",
+       false, "The shortest time between two kept workspace states; the last change in it is kept at its end.")
 KT_KEY(general_confirm_quit, "general.confirm_quit", Enum, "busy", Values("always|busy|never"), Live, "general", false, "Ask before quitting: always, only when a pane runs a program, or never.")
 KT_KEY(general_startup, "general.startup", Enum, "restore", Values("restore|clean|ask"), Live, "general",
        false, "At launch: restore the last workspace, start clean (its sessions stay detached), or ask.")
