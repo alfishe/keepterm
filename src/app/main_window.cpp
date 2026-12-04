@@ -5143,6 +5143,11 @@ private:
             // An agent that asks its user something marks its tab, as a bell does.
             const bool waiting = it->second.context && it->second.context->activity == static_cast<uint8_t>(agents::Activity::Waiting);
             if (model().set_pane_agent_waiting(id, waiting, visible_and_focused(id))) attention();
+            if (rt_) {
+                const PaneStats& s = it->second;
+                rt_->audit().observe_agent(id, ws::AgentObservation{s.agent, s.command, s.cwd, s.saved_agent,
+                                                                    s.saved_agent_session, s.saved_agent_dir});
+            }
             f = it->second;
         }
         // An account's limits are shared by its sessions: keep the newest report per agent.

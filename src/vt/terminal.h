@@ -359,6 +359,11 @@ private:
     bool rev_wrap_ext_ = false;
     // XTSAVE: DEC modes saved by number (each saved mode at most once; xterm keeps one level).
     std::vector<std::pair<uint16_t, bool>> saved_dec_modes_;
+    // Kitty keyboard protocol: a flag stack per screen; modes_.kitty_flags is the active one's top.
+    KittyKeyStack kitty_main_, kitty_alt_;
+    KittyKeyStack& kitty_stack() { return alt_active() ? kitty_alt_ : kitty_main_; }
+    void kitty_keys(const Sequence& s);   // CSI ? u, = u, > u, < u
+    void sync_kitty_flags();
 };
 
 }  // namespace kt::vt

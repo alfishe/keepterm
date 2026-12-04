@@ -2,6 +2,7 @@
 
 #include <array>
 #include <optional>
+#include <vector>
 
 #include "vt/utf8.h"
 
@@ -210,11 +211,268 @@ void put_text(std::string& out, std::u8string_view text) {
     out.append(reinterpret_cast<const char*>(text.data()), text.size());
 }
 
+// ------------------------------------------------------------------ kitty keyboard protocol
+
+// A key without a character: its number and the final byte ('u', '~', or a letter for the
+// CSI 1 ; m X forms).
+struct KittyFunc {
+    unsigned number;
+    char final;
+};
+
+bool is_modifier(Key k) { return key_index(k) >= key_index(Key::left_ctrl) && key_index(k) <= key_index(Key::right_super); }
+
+std::optional<KittyFunc> kitty_functional(const KeyEvent& ev) {
+    const Key k = ev.key;
+    if (in_range(k, Key::f13, Key::f24)) return KittyFunc{57376u + static_cast<unsigned>(key_index(k) - key_index(Key::f13)), 'u'};
+    // Keypad digits type their digit with Num Lock (and always on macOS, which has none); without
+    // it they are the keypad's cursor keys.
+    const bool kp_text = !ev.text.empty() || (ev.mods & kModNumLock);
+    if (in_range(k, Key::kp_1, Key::kp_0) || k == Key::kp_decimal) {
+        if (kp_text) {
+            if (k == Key::kp_decimal) return KittyFunc{57409, 'u'};
+            if (k == Key::kp_0) return KittyFunc{57399, 'u'};
+            return KittyFunc{57400u + static_cast<unsigned>(key_index(k) - key_index(Key::kp_1)), 'u'};
+        }
+        // KP_END, KP_DOWN, KP_PAGE_DOWN, KP_LEFT, KP_BEGIN, KP_RIGHT, KP_HOME, KP_UP, KP_PAGE_UP
+        static constexpr std::array<unsigned, 9> kNav = {57424, 57420, 57422, 57417, 57427, 57418, 57423, 57419, 57421};
+        if (k == Key::kp_decimal) return KittyFunc{57426, 'u'};   // KP_DELETE
+        if (k == Key::kp_0) return KittyFunc{57425, 'u'};         // KP_INSERT
+        return KittyFunc{kNav[static_cast<std::size_t>(key_index(k) - key_index(Key::kp_1))], 'u'};
+    }
+    switch (k) {
+        case Key::escape: return KittyFunc{27, 'u'};
+        case Key::enter: return KittyFunc{13, 'u'};
+        case Key::tab: return KittyFunc{9, 'u'};
+        case Key::backspace: return KittyFunc{127, 'u'};
+        case Key::insert: return KittyFunc{2, '~'};
+        case Key::del: return KittyFunc{3, '~'};
+        case Key::left: return KittyFunc{1, 'D'};
+        case Key::right: return KittyFunc{1, 'C'};
+        case Key::up: return KittyFunc{1, 'A'};
+        case Key::down: return KittyFunc{1, 'B'};
+        case Key::page_up: return KittyFunc{5, '~'};
+        case Key::page_down: return KittyFunc{6, '~'};
+        case Key::home: return KittyFunc{1, 'H'};
+        case Key::end: return KittyFunc{1, 'F'};
+        case Key::caps_lock: return KittyFunc{57358, 'u'};
+        case Key::scroll_lock: return KittyFunc{57359, 'u'};
+        case Key::num_lock: return KittyFunc{57360, 'u'};
+        case Key::print_screen: return KittyFunc{57361, 'u'};
+        case Key::pause: return KittyFunc{57362, 'u'};
+        case Key::application: return KittyFunc{57363, 'u'};   // Menu
+        case Key::f1: return KittyFunc{1, 'P'};
+        case Key::f2: return KittyFunc{1, 'Q'};
+        case Key::f3: return KittyFunc{13, '~'};
+        case Key::f4: return KittyFunc{1, 'S'};
+        case Key::f5: return KittyFunc{15, '~'};
+        case Key::f6: return KittyFunc{17, '~'};
+        case Key::f7: return KittyFunc{18, '~'};
+        case Key::f8: return KittyFunc{19, '~'};
+        case Key::f9: return KittyFunc{20, '~'};
+        case Key::f10: return KittyFunc{21, '~'};
+        case Key::f11: return KittyFunc{23, '~'};
+        case Key::f12: return KittyFunc{24, '~'};
+        case Key::kp_divide: return KittyFunc{57410, 'u'};
+        case Key::kp_multiply: return KittyFunc{57411, 'u'};
+        case Key::kp_minus: return KittyFunc{57412, 'u'};
+        case Key::kp_plus: return KittyFunc{57413, 'u'};
+        case Key::kp_enter: return KittyFunc{57414, 'u'};
+        case Key::kp_equal: return KittyFunc{57415, 'u'};
+        case Key::kp_comma: return KittyFunc{57416, 'u'};
+        case Key::volume_down: return KittyFunc{57438, 'u'};
+        case Key::volume_up: return KittyFunc{57439, 'u'};
+        case Key::mute: return KittyFunc{57440, 'u'};
+        case Key::left_shift: return KittyFunc{57441, 'u'};
+        case Key::left_ctrl: return KittyFunc{57442, 'u'};
+        case Key::left_alt: return KittyFunc{57443, 'u'};
+        case Key::left_super: return KittyFunc{57444, 'u'};
+        case Key::right_shift: return KittyFunc{57447, 'u'};
+        case Key::right_ctrl: return KittyFunc{57448, 'u'};
+        case Key::right_alt: return KittyFunc{57449, 'u'};
+        case Key::right_super: return KittyFunc{57450, 'u'};
+        default: return std::nullopt;
+    }
+}
+
+bool is_keypad(Key k) {
+    return in_range(k, Key::kp_divide, Key::kp_decimal) || k == Key::kp_equal || k == Key::kp_comma;
+}
+
+// The key's code: the unshifted character of the layout (lower case), else of the US layout.
+char32_t kitty_code(const KeyEvent& ev) {
+    if (ev.logical >= 0x20 && ev.logical != 0x7F && !(ev.logical >= 0x80 && ev.logical < 0xA0))
+        return (ev.logical >= U'A' && ev.logical <= U'Z') ? ev.logical | 0x20u : ev.logical;
+    if (auto us = us_chars(ev.key)) return static_cast<char32_t>(us->base);
+    if (ev.key == Key::unknown) return 0;   // text without a known key: key number 0
+    if (auto cp = single_printable(ev.text)) return (*cp >= U'A' && *cp <= U'Z') ? *cp | 0x20u : *cp;
+    return 0;
+}
+
+// Printable code points of the text (C0, DEL and C1 left out).
+std::vector<char32_t> text_code_points(std::u8string_view text) {
+    std::vector<char32_t> cps;
+    std::size_t i = 0;
+    while (i < text.size()) {
+        const auto b0 = static_cast<uint8_t>(text[i]);
+        std::size_t len = b0 < 0x80 ? 1 : (b0 & 0xE0) == 0xC0 ? 2 : (b0 & 0xF0) == 0xE0 ? 3 : (b0 & 0xF8) == 0xF0 ? 4 : 0;
+        if (len == 0 || i + len > text.size()) break;
+        if (auto cp = single_printable(text.substr(i, len))) cps.push_back(*cp);
+        i += len;
+    }
+    return cps;
+}
+
+// CSI number[:shifted[:base]] [; mods[:event]] [; text] final. The number is left out of the
+// letter forms when nothing follows it (CSI A).
+void put_kitty(std::string& out, unsigned number, char final, char32_t shifted, char32_t base, unsigned m,
+               unsigned event, const std::vector<char32_t>& text) {
+    const bool has_mods = m > 1 || event > 1;
+    out += kCsi;
+    const bool letter = final != 'u' && final != '~';
+    if (!letter || has_mods || !text.empty()) put_num(out, number);
+    if (!letter && (shifted || base)) {
+        out += ':';
+        if (shifted) put_num(out, static_cast<unsigned>(shifted));
+        if (base) {
+            out += ':';
+            put_num(out, static_cast<unsigned>(base));
+        }
+    }
+    if (has_mods || !text.empty()) {
+        out += ';';
+        if (has_mods) {
+            put_num(out, m);
+            if (event > 1) {
+                out += ':';
+                put_num(out, event);
+            }
+        }
+    }
+    if (!text.empty()) {
+        out += ';';
+        for (std::size_t i = 0; i < text.size(); ++i) {
+            if (i) out += ':';
+            put_num(out, static_cast<unsigned>(text[i]));
+        }
+    }
+    out += final;
+}
+
+constexpr uint8_t kKittyCaps = 64, kKittyNum = 128;
+
+// The kitty forms (flags has disambiguate, event types or all keys). False: no bytes.
+bool encode_key_kitty(const KeyEvent& ev, uint8_t flags, const InputModes& modes, const EncoderOptions& opts,
+                      std::string& out) {
+    const bool all = (flags & kKittyAllKeys) != 0;
+    const bool events = (flags & kKittyEventTypes) != 0;
+    const bool disambiguate = (flags & kKittyDisambiguate) != 0 || all;
+    KeyAction action = ev.action;
+    if (!events) {
+        if (action == KeyAction::Release) return false;
+        action = KeyAction::Press;
+    }
+    const unsigned event = action == KeyAction::Press ? 1u : action == KeyAction::Repeat ? 2u : 3u;
+    uint8_t mods = ev.mods & kModMask;
+    // Option typed a character (Alt does not send ESC): the layout used Alt, as the OS would.
+    if ((mods & kModAlt) && !opts.alt_sends_esc && !ev.text.empty()) mods = static_cast<uint8_t>(mods & ~kModAlt);
+    const uint8_t locks = static_cast<uint8_t>(((ev.mods & kModCapsLock) ? kKittyCaps : 0) | ((ev.mods & kModNumLock) ? kKittyNum : 0));
+    // Lock keys count only when all keys are reported, so they do not change ordinary keys.
+    const unsigned m = 1u + mods + (all ? locks : 0u);
+    const bool command = (mods & (kModCtrl | kModAlt | kModSuper)) != 0;
+
+    if (is_modifier(ev.key) && !all) return false;
+
+    const std::optional<KittyFunc> func = kitty_functional(ev);
+    if (func && !(is_keypad(ev.key) && !ev.text.empty() && !command && !all && ev.key != Key::kp_enter)) {
+        if (!all) {
+            // Enter, Tab and Backspace keep their bytes unmodified and have no releases, so a shell
+            // stays usable when a program ends without resetting the flags.
+            const bool etb = ev.key == Key::enter || ev.key == Key::tab || ev.key == Key::backspace;
+            if (etb && action == KeyAction::Release) return false;
+            if (etb && mods == 0) {
+                if (ev.key == Key::enter) out += '\r';
+                else if (ev.key == Key::tab) out += '\t';
+                else out += (modes.backarrow_sends_bs || !opts.backspace_is_del) ? '\x08' : '\x7f';
+                return true;
+            }
+            if (ev.key == Key::tab && mods == kModShift && action != KeyAction::Release) {
+                out += kCsi;
+                out += 'Z';
+                return true;
+            }
+            if (!disambiguate && mods == 0 && action != KeyAction::Release) {
+                if (ev.key == Key::escape) {
+                    out += '\x1b';
+                    return true;
+                }
+                if (ev.key == Key::kp_enter) {
+                    out += '\r';
+                    return true;
+                }
+            }
+        }
+        std::vector<char32_t> text;
+        if (all && (flags & kKittyAssociatedText) && action != KeyAction::Release) text = text_code_points(ev.text);
+        put_kitty(out, func->number, func->final, 0, 0, m, events ? event : 1u, text);
+        return true;
+    }
+
+    const char32_t code = kitty_code(ev);
+    std::optional<char32_t> typed = typed_char(ev);
+    if (code == 0) {
+        // A key the protocol has no number for: its text, if any, as a plain text event.
+        if (ev.text.empty() || action == KeyAction::Release) return false;
+        if (all && (flags & kKittyAssociatedText)) put_kitty(out, 0, 'u', 0, 0, m, events ? event : 1u, text_code_points(ev.text));
+        else put_text(out, ev.text);
+        return true;
+    }
+
+    if (!all) {
+        // Ctrl+C, Ctrl+D, Ctrl+Z, Ctrl+\: the tty's signal and EOF bytes (see encode_key).
+        // The Latin letter of the key position counts, so Ctrl+C works on a Cyrillic layout.
+        const std::optional<char32_t> b = base_char(ev);
+        const char32_t latin = b ? *b : code;
+        if (mods == kModCtrl && (latin == U'c' || latin == U'd' || latin == U'z' || latin == U'\\')) {
+            if (action == KeyAction::Release) return false;
+            if (auto c0 = ctrl_code(latin)) {
+                out += *c0;
+                return true;
+            }
+        }
+        // Keys that type text (Shift at most) send the text; their repeats and releases are not
+        // reported.
+        if (!command && typed) {
+            if (action == KeyAction::Release) return false;
+            if (!ev.text.empty()) put_text(out, ev.text);
+            else append_utf8(out, *typed);
+            return true;
+        }
+    }
+
+    char32_t shifted = 0, base = 0;
+    if (flags & kKittyAlternateKeys) {
+        if ((mods & kModShift) && typed && *typed != code) shifted = *typed;
+        if (auto us = us_chars(ev.key); us && static_cast<char32_t>(us->base) != code) base = static_cast<char32_t>(us->base);
+    }
+    std::vector<char32_t> text;
+    if (all && (flags & kKittyAssociatedText) && action != KeyAction::Release) {
+        text = text_code_points(ev.text);
+        if (text.empty() && ev.text.empty() && !command && typed) text.push_back(*typed);
+    }
+    put_kitty(out, static_cast<unsigned>(code), 'u', shifted, base, m, events ? event : 1u, text);
+    return true;
+}
+
 }  // namespace
 
 bool InputEncoder::encode_key(const KeyEvent& ev, const InputModes& modes, const EncoderOptions& opts,
                               std::string& out) {
-    if (ev.action == KeyAction::Release) return false;
+    // The kitty forms; a Windows console reader decodes the legacy forms only.
+    if ((modes.kitty_flags & (kKittyDisambiguate | kKittyEventTypes | kKittyAllKeys)) && !modes.win32_input &&
+        !opts.console_reader)
+        return encode_key_kitty(ev, modes.kitty_flags, modes, opts, out);
+    if (ev.action == KeyAction::Release || is_modifier(ev.key)) return false;
     const uint8_t mods = ev.mods & kModMask;
     const bool shift = (mods & kModShift) != 0;
     const bool alt = (mods & kModAlt) != 0;
@@ -363,6 +621,18 @@ bool InputEncoder::encode_key(const KeyEvent& ev, const InputModes& modes, const
     if (!ev.text.empty()) put_text(out, ev.text);
     else append_utf8(out, *typed);
     return true;
+}
+
+void InputEncoder::encode_text(std::u8string_view text, const InputModes& modes, const EncoderOptions& opts,
+                               std::string& out) {
+    const uint8_t want = kKittyAllKeys | kKittyAssociatedText;
+    if ((modes.kitty_flags & want) == want && !modes.win32_input && !opts.console_reader) {
+        const std::vector<char32_t> cps = text_code_points(text);
+        if (cps.empty()) return;
+        put_kitty(out, 0, 'u', 0, 0, 1, 1, cps);
+        return;
+    }
+    put_text(out, text);
 }
 
 namespace {

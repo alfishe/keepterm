@@ -83,6 +83,13 @@ std::unique_ptr<WorkspaceRuntime> WorkspaceRuntime::create(RuntimeOptions opts) 
     };
     r.binder_ = std::make_unique<SessionBinder>(*r.ws_, *r.sm_, system_random(), std::move(bo));
 
+    r.audit_file_ = std::make_unique<AuditFile>(r.opts_.state_dir + "/audit", system_clock());
+    AuditOptions ao;
+    ao.pid = session::os::current_pid();
+    ao.writer = r.opts_.writer;
+    r.audit_ = std::make_unique<AuditRecorder>(*r.ws_, *r.audit_file_, system_clock(), std::move(ao));
+    r.audit_->started();
+
     r.usage_ = std::make_unique<UsageStore>(*r.fs_, system_clock(), r.opts_.state_dir);
     if (auto corrupt = r.usage_->load())
         kt::log::warn("workspace", "palette usage file was damaged and was kept as " + *corrupt);
@@ -94,6 +101,9 @@ WorkspaceRuntime::~WorkspaceRuntime() {
     binder_.reset();
     sm_.reset();
     persist_.reset();
+    if (audit_) audit_->quitting();   // the runtime ends with the process: the quit is now
+    audit_.reset();
+    audit_file_.reset();
     legacy_sub_.reset();
 }
 
@@ -102,6 +112,8 @@ void WorkspaceRuntime::start() { binder_->start(); }
 void WorkspaceRuntime::flush() {
     if (auto r = persist_->flush(); !r) kt::log::error("workspace", "saving the workspace failed: " + r.error().message);
     (void)usage_->flush();
+    if (!audit_file_->flush())
+        kt::log::error("workspace", "the audit journal could not be written: " + audit_file_->last_error());
 }
 
 void WorkspaceRuntime::tick() {

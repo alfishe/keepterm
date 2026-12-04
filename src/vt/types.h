@@ -30,6 +30,14 @@ struct TerminalOptions {
     // DECRQCRA (rectangle checksum) lets a program read the screen cell by cell; test hosts
     // (esctest) turn it on, terminals in use leave it off.
     bool allow_rect_checksum = false;
+    // The kitty keyboard protocol (CSI ? u answered, the flag stack kept). Off on Windows: a
+    // console reads the keys there and decodes the legacy forms only, so a program told that the
+    // protocol is on would wait for keys it never gets (Ctrl+Enter would arrive as Enter).
+#ifdef _WIN32
+    bool kitty_keyboard = false;
+#else
+    bool kitty_keyboard = true;
+#endif
 };
 
 enum class CursorShape : uint8_t { Block, Underline, Bar };
@@ -47,6 +55,34 @@ struct CursorState {
 enum class MouseTracking : uint8_t { None, X10, Normal, Button, Any };  // 9, 1000, 1002, 1003
 enum class MouseFormat : uint8_t { Default, Utf8, Sgr, Urxvt, SgrPixels };  // 1005, 1006, 1015, 1016
 
+// Kitty keyboard protocol flags (CSI = flags u and the stack).
+enum KittyKeyFlags : uint8_t {
+    kKittyDisambiguate = 1,
+    kKittyEventTypes = 2,
+    kKittyAlternateKeys = 4,
+    kKittyAllKeys = 8,
+    kKittyAssociatedText = 16,
+    kKittyAllFlags = 31,
+};
+
+// The flag stack of one screen (the main and the alternate screen have their own). A ring of
+// eight entries: the entry at `top` holds the current flags, a ninth push overwrites the oldest,
+// and popping past the bottom leaves zeros.
+struct KittyKeyStack {
+    static constexpr std::size_t kSize = 8;
+    std::array<uint8_t, kSize> flags{};
+    uint8_t top = 0;
+
+    uint8_t current() const { return flags[top]; }
+    // CSI = flags ; mode u: 1 sets the flags as given, 2 adds them, 3 removes them.
+    void set(uint8_t f, unsigned mode);
+    void push(uint8_t f);    // CSI > flags u
+    void pop(unsigned n);    // CSI < n u
+    bool clear() const { return top == 0 && flags == std::array<uint8_t, kSize>{}; }
+
+    friend bool operator==(const KittyKeyStack&, const KittyKeyStack&) = default;
+};
+
 struct InputModes {
     bool cursor_keys_app = false;    // DECCKM
     bool keypad_app = false;         // DECKPAM / DECNKM
@@ -59,7 +95,7 @@ struct InputModes {
     MouseTracking mouse_tracking = MouseTracking::None;
     MouseFormat mouse_format = MouseFormat::Default;
     bool alt_screen = false;
-    uint8_t kitty_flags = 0;         // stored now, used later
+    uint8_t kitty_flags = 0;         // kitty keyboard protocol: the active screen's current flags
 
     friend bool operator==(const InputModes&, const InputModes&) = default;
 };

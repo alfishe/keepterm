@@ -617,14 +617,23 @@ struct SnapshotCodec {
                 w.boolean(im.alt_screen);
                 w.u8(im.kitty_flags);
                 // Trailing, optional: u8 flags for modes outside the 32-slot table (bit 0: 1045),
-                // then the XTSAVE list (u8 count, then u16 mode and bool value each).
-                if (t.rev_wrap_ext_ || !t.saved_dec_modes_.empty()) {
+                // then the XTSAVE list (u8 count, then u16 mode and bool value each), then the
+                // kitty keyboard stacks, main then alternate (u8 top, then 8 u8 flags each).
+                // Readers that predate a block ignore it.
+                const bool kitty = !t.kitty_main_.clear() || !t.kitty_alt_.clear();
+                if (t.rev_wrap_ext_ || !t.saved_dec_modes_.empty() || kitty) {
                     w.u8(t.rev_wrap_ext_ ? 1 : 0);
-                    if (!t.saved_dec_modes_.empty()) {
+                    if (!t.saved_dec_modes_.empty() || kitty) {
                         w.u8(static_cast<uint8_t>(t.saved_dec_modes_.size()));
                         for (const auto& [mode, on] : t.saved_dec_modes_) {
                             w.u16(mode);
                             w.boolean(on);
+                        }
+                    }
+                    if (kitty) {
+                        for (const KittyKeyStack* k : {&t.kitty_main_, &t.kitty_alt_}) {
+                            w.u8(k->top);
+                            for (uint8_t f : k->flags) w.u8(f);
                         }
                     }
                 }
@@ -1022,6 +1031,16 @@ struct SnapshotCodec {
                     T.saved_dec_modes_.emplace_back(mode, on);
                 }
             }
+            if (r.ok && r.remaining() > 0) {
+                for (KittyKeyStack* k : {&T.kitty_main_, &T.kitty_alt_}) {
+                    k->top = r.u8();
+                    for (uint8_t& f : k->flags) {
+                        f = r.u8();
+                        if (f > kKittyAllFlags) return corrupt("MODES");
+                    }
+                    if (k->top >= KittyKeyStack::kSize) return corrupt("MODES");
+                }
+            }
             if (!r.ok || tracking > static_cast<uint8_t>(MouseTracking::Any) ||
                 format > static_cast<uint8_t>(MouseFormat::SgrPixels) || im.modify_other_keys > 2) {
                 return corrupt("MODES");
@@ -1029,6 +1048,7 @@ struct SnapshotCodec {
             im.mouse_tracking = static_cast<MouseTracking>(tracking);
             im.mouse_format = static_cast<MouseFormat>(format);
             im.alt_screen = T.alt_active();
+            im.kitty_flags = T.kitty_stack().current();
             T.modes_ = im;
             T.sync_ = false;
         }

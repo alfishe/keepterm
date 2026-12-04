@@ -73,6 +73,7 @@ PaneSample sample_pane(const session::proto::ProcessInfo& pi, const std::string&
     if (ps.context && !ps.context->session_cwd.empty()) ps.cwd = ps.context->session_cwd;
     ps.saved_agent = pi.saved_agent;
     ps.saved_agent_session = pi.saved_agent_session;
+    ps.saved_agent_dir = pi.saved_agent_dir;
     ps.agent_restore = pi.agent_restore;
     ps.at_prompt = pi.foreground_is_shell;
     if (!pi.foreground_is_shell) ps.command = command_of_chain(pi.foreground_chain);

@@ -7,10 +7,15 @@
 //     adapter maps the platform bits once;
 //   - KeyEvent::logical is platform::KeyEvent::logical (layout base character, or 0).
 //
-// Not here yet: win32-input-mode (9001) and the kitty keyboard protocol. Keys are encoded in
-// the legacy xterm forms when those modes are set. With 9001 set, or
-// EncoderOptions::console_reader, modifyOtherKeys is not used: the reader is a Windows console,
-// which does not decode it.
+// The kitty keyboard protocol (InputModes::kitty_flags, every flag): with disambiguate, event
+// types or all-keys set, keys are encoded as `CSI code ; mods:event ; text u` and the
+// CSI 1;m A..S / CSI n;m ~ forms (encode_key_kitty). Releases and modifier keys produce bytes only
+// in that mode. Ctrl+C, Ctrl+D, Ctrl+Z and Ctrl+\ still send their C0 byte unless all keys are
+// requested, as with modifyOtherKeys.
+//
+// Not here yet: win32-input-mode (9001); keys are encoded in the legacy xterm forms when it is
+// set. With 9001 set, or EncoderOptions::console_reader, modifyOtherKeys and the kitty forms are
+// not used: the reader is a Windows console, which decodes the legacy forms only.
 #pragma once
 
 #include <cstdint>
@@ -36,7 +41,11 @@ enum class Key : uint16_t {
     kp_1 = 89, kp_2, kp_3, kp_4, kp_5, kp_6, kp_7, kp_8, kp_9, kp_0, kp_decimal,         // 89..99
     non_us_backslash = 100, application, power, kp_equal,                               // 100..103
     f13 = 104, f14, f15, f16, f17, f18, f19, f20, f21, f22, f23, f24,                   // 104..115
+    help = 117,
+    mute = 127, volume_up, volume_down,                                                 // 127..129
     kp_comma = 133,
+    left_ctrl = 224, left_shift, left_alt, left_super,                                  // 224..227
+    right_ctrl = 228, right_shift, right_alt, right_super,                              // 228..231
 };
 
 // Modifier bits in xterm order: the modifier parameter is 1 + (mods & 15).
@@ -92,6 +101,9 @@ public:
     // then uses the event itself (a release, a mouse move without 1003, a selection drag).
     static bool encode_key(const KeyEvent&, const InputModes&, const EncoderOptions&, std::string& out);
     static bool encode_mouse(const MouseEvent&, const InputModes&, std::string& out);
+    // Text that came without a key (an IME commit): as is, or `CSI 0 ; ; code points u` when
+    // the kitty flags ask for all keys with their text.
+    static void encode_text(std::u8string_view text, const InputModes&, const EncoderOptions&, std::string& out);
     // Normalizes line ends to CR, strips C0 (except HT and CR), DEL and C1 controls, so a pasted
     // `ESC [ 2 0 1 ~` cannot end bracketed paste early; wraps in CSI 200~ / CSI 201~ with 2004.
     static void encode_paste(std::u8string_view text, const InputModes&, std::string& out);

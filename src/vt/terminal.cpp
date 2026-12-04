@@ -81,6 +81,8 @@ void Terminal::full_reset() {
     lnm_ = false;
     sync_ = false;
     modes_ = InputModes{};
+    kitty_main_ = KittyKeyStack{};
+    kitty_alt_ = KittyKeyStack{};
     force_publish_ = true;
     notify_modes();
 }
@@ -164,6 +166,8 @@ void Terminal::reset_program_modes() {
     modes_ = InputModes{};
     modes_.backarrow_sends_bs = old.backarrow_sends_bs;
     modes_.modify_other_keys = 0;
+    kitty_main_ = KittyKeyStack{};
+    kitty_alt_ = KittyKeyStack{};
     force_publish_ = true;
     notify_modes();
 }
@@ -851,11 +855,15 @@ void Terminal::switch_screen(bool alt, bool clear_alt) {
         }
         if (clear_alt) alt_->clear(blank());
         active_ = alt_.get();
+        // A program entering the alternate screen starts with legacy keys there, whatever an
+        // earlier one left behind.
+        kitty_alt_ = KittyKeyStack{};
     } else {
         active_ = &primary_;
     }
     active_->mark_all_dirty();
     modes_.alt_screen = alt;
+    modes_.kitty_flags = kitty_stack().current();
     notify_modes();
 }
 

@@ -60,6 +60,23 @@ Result<void> remove_file(const std::string& path);
 Result<void> rename_file(const std::string& from, const std::string& to);
 Result<void> remove_tree(const std::string& path);
 Result<void> fsync_dir(const std::string& path);           // POSIX; no-op on Windows
+
+// An append-only file for records that must outlive a crash of the process or of the machine.
+// append() is one write() on an O_APPEND descriptor (FILE_APPEND_DATA on Windows): the bytes reach
+// the OS cache whole before it returns, so a killed process loses nothing it appended, and
+// concurrent writers never interleave inside one append. sync() pushes everything appended so far
+// to the device (F_FULLFSYNC on macOS, fdatasync on Linux, FlushFileBuffers on Windows); after it
+// returns the data survives a power cut. open() creates the file (0600) and its folder, fsyncs the
+// folder when it created the file, and when the file does not end with '\n' (a writer died in the
+// middle of a line) appends one, so the torn line stays alone and the next one starts clean.
+// append() and sync() may run on different threads.
+class AppendFile {
+public:
+    virtual ~AppendFile() = default;
+    virtual Result<void> append(std::string_view data) = 0;
+    virtual Result<void> sync() = 0;
+};
+Result<std::unique_ptr<AppendFile>> open_append_file(const std::string& path);
 uint64_t unix_ms();
 std::string home_dir();
 

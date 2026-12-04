@@ -7,6 +7,19 @@ start a new empty `[Unreleased]`, and push the tag `vX.Y.Z`.
 
 ## [Unreleased]
 
+- **Kitty keyboard protocol:** programs can ask for it (`CSI > flags u`) and query it (`CSI ? u`); every flag is
+  supported: unambiguous keys, press, repeat and release events, alternate keys (shifted and base layout), all keys as
+  escape codes, and the text of a key. The main and alternate screens keep their own flag stacks. Programs that probe
+  for the protocol now get distinct Ctrl+Enter, Shift+Enter, Ctrl+I, Escape and the like: Claude Code's Ctrl+Enter
+  (send now) works in keepterm instead of Ctrl+X Ctrl+S. Ctrl+C, Ctrl+D and Ctrl+Z keep their bytes, as with
+  modifyOtherKeys. Not on Windows, where the console in between reads the keys and knows only the legacy forms.
+- **Audit journal:** `audit/audit-YYYY-MM.jsonl` in the state folder records, one JSON line per event, which projects,
+  tabs, panes and windows were created, opened, renamed, moved and closed, and which agent sessions started, got their
+  session id and ended, in which project, tab and folder. Each line describes its subject fully (a closed tab lists its
+  panes with their folders and agent sessions), so a tab or an agent session can be brought back from it alone
+  (`cd <directory> && claude --resume <session_id>`). Lines are appended, never rewritten: each is in the file when the
+  event happens and synced to the disk right after, so neither a crash of keepterm nor a power cut loses it; a line torn
+  by a crash is skipped and the next starts clean.
 - **Workspace backups for 14 days:** besides `workspace.json` and its one `.bak`, keepterm keeps gzip copies of earlier
   workspace states (projects, tabs, splits, folders, agent sessions) in `workspace-backups/` of the state folder: at
   most one per 5 minutes while the workspace changes (the last change of the 5 minutes is kept at their end), one at

@@ -386,6 +386,74 @@ Result<void> write_file_atomic(const std::string& path, std::string_view data) {
     return {};
 }
 
+namespace {
+class PosixAppendFile final : public AppendFile {
+public:
+    explicit PosixAppendFile(int fd) : fd_(fd) {}
+    ~PosixAppendFile() override { ::close(fd_); }
+    Result<void> append(std::string_view data) override {
+        // One write() for the whole record; a short write (disk full) leaves a torn tail that the
+        // next open() ends with '\n'. The rest is not retried: a second write() would no longer be
+        // one record.
+        while (true) {
+            const ssize_t n = ::write(fd_, data.data(), data.size());
+            if (n >= 0) {
+                if (static_cast<std::size_t>(n) == data.size()) return {};
+                return make_error(Errc::os_error, "short append (" + std::to_string(n) + " of " +
+                                                      std::to_string(data.size()) + " bytes)");
+            }
+            if (errno != EINTR) return last_os_error("append");
+        }
+    }
+    Result<void> sync() override {
+#ifdef __APPLE__
+        // fsync on macOS stops at the drive's cache; F_FULLFSYNC flushes it too.
+        if (::fcntl(fd_, F_FULLFSYNC) == 0) return {};
+        if (::fsync(fd_) != 0) return last_os_error("fsync");
+#elif defined(__linux__)
+        if (::fdatasync(fd_) != 0) return last_os_error("fdatasync");
+#else
+        if (::fsync(fd_) != 0) return last_os_error("fsync");
+#endif
+        return {};
+    }
+
+private:
+    int fd_;
+};
+}  // namespace
+
+Result<std::unique_ptr<AppendFile>> open_append_file(const std::string& path) {
+    const auto slash = path.rfind('/');
+    const std::string dir = slash == std::string::npos ? std::string(".") : path.substr(0, slash);
+    if (auto r = mkdir_p(dir); !r) return Unexpected(r.error());
+    const bool existed = exists(path);
+    const int fd = ::open(path.c_str(), O_CREAT | O_WRONLY | O_APPEND | O_CLOEXEC, 0600);
+    if (fd < 0) return last_os_error("open " + path);
+    auto f = std::make_unique<PosixAppendFile>(fd);
+    if (!existed) {
+        (void)f->sync();
+        (void)fsync_dir(dir);
+    }
+    struct stat st{};
+    if (::fstat(fd, &st) != 0) return last_os_error("fstat " + path);
+    if (st.st_size > 0) {
+        char last = '\n';
+        if (::pread(fd, &last, 1, st.st_size - 1) != 1) {
+            // Opened write-only: read the byte through a second descriptor.
+            const int rd = ::open(path.c_str(), O_RDONLY | O_CLOEXEC);
+            if (rd >= 0) {
+                if (::pread(rd, &last, 1, st.st_size - 1) != 1) last = '\n';
+                ::close(rd);
+            }
+        }
+        if (last != '\n') {
+            if (auto r = f->append("\n"); !r) return Unexpected(r.error());
+        }
+    }
+    return std::unique_ptr<AppendFile>(std::move(f));
+}
+
 Result<void> make_private_dir(const std::string& path) {
     if (auto r = mkdir_p(path); !r) return r;
     ::chmod(path.c_str(), 0700);

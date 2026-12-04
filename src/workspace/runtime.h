@@ -7,6 +7,8 @@
 #include <string>
 #include <vector>
 
+#include "workspace/audit.h"
+#include "workspace/audit_file.h"
 #include "workspace/binder.h"
 #include "workspace/persist.h"
 #include "workspace/state.h"
@@ -63,12 +65,14 @@ public:
     SessionBinder& binder() { return *binder_; }
     PersistScheduler& persistence() { return *persist_; }
     UsageStore& usage() { return *usage_; }
+    AuditRecorder& audit() { return *audit_; }
     StateStore& store() { return *store_; }
     const LoadOutcome& load_outcome() const { return outcome_; }
 
     // Starts binding every pane (after the first window exists, so visible panes go first).
     void start();
-    // Quit: flushes the state and palette usage synchronously.
+    // Flushes the state, palette usage and the audit journal synchronously (quit, window close,
+    // Save Workspace). The audit journal's keepterm_quit is written when the runtime is destroyed.
     void flush();
     // Periodic tick from the UI (once a second is enough): palette usage save.
     void tick();
@@ -86,6 +90,8 @@ private:
     std::unique_ptr<ISessionManager> sm_;
     std::unique_ptr<SessionBinder> binder_;
     std::unique_ptr<UsageStore> usage_;
+    std::unique_ptr<AuditFile> audit_file_;    // <state>/audit
+    std::unique_ptr<AuditRecorder> audit_;
     std::shared_ptr<const config::Config> config_;
     LoadOutcome outcome_;
     bool legacy_imported_ = false;

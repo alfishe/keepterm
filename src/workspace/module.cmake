@@ -35,12 +35,14 @@ kt_module(kt_workspace
     workspace/preset_store.cpp
     workspace/yaml.cpp
     workspace/project_file.cpp
-    workspace/gzip.cpp)
+    workspace/gzip.cpp
+    workspace/audit.cpp)
 find_package(Threads REQUIRED)
 target_link_libraries(kt_workspace PUBLIC kt_base kt_session_proto kt_agents PRIVATE kt_platform_core kt_zlib Threads::Threads)
 
 kt_module(kt_workspace_os
     workspace/fs_os.cpp
+    workspace/audit_file.cpp
     workspace/host_manager.cpp
     workspace/legacy.cpp
     workspace/runtime.cpp)

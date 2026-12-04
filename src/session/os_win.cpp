@@ -375,6 +375,59 @@ Result<void> write_file_atomic(const std::string& path, std::string_view data) {
 
 Result<void> make_private_dir(const std::string& path) { return mkdir_p(path); }
 
+namespace {
+class WinAppendFile final : public AppendFile {
+public:
+    explicit WinAppendFile(Handle h) : f_(std::move(h)) {}
+    Result<void> append(std::string_view data) override {
+        // A handle with FILE_APPEND_DATA and no FILE_WRITE_DATA: every WriteFile goes to the end
+        // of the file as one piece, also with other writers.
+        if (data.size() > (1u << 30)) return make_error(Errc::invalid_argument, "append too large");
+        DWORD n = 0;
+        if (!::WriteFile(f_.get(), data.data(), static_cast<DWORD>(data.size()), &n, nullptr)) return win_error("append");
+        if (n != data.size())
+            return make_error(Errc::os_error, "short append (" + std::to_string(n) + " of " +
+                                                  std::to_string(data.size()) + " bytes)");
+        return {};
+    }
+    Result<void> sync() override {
+        if (!::FlushFileBuffers(f_.get())) return win_error("FlushFileBuffers");
+        return {};
+    }
+
+private:
+    Handle f_;
+};
+}  // namespace
+
+Result<std::unique_ptr<AppendFile>> open_append_file(const std::string& path) {
+    const std::string p = slashes(path);
+    const auto slash = p.rfind('\\');
+    if (slash != std::string::npos) {
+        if (auto r = mkdir_p(p.substr(0, slash)); !r) return Unexpected(r.error());
+    }
+    const bool existed = exists(p);
+    Handle h(::CreateFileW(widen(p).c_str(), FILE_APPEND_DATA | FILE_READ_DATA | SYNCHRONIZE,
+                           FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_ALWAYS,
+                           FILE_ATTRIBUTE_NORMAL, nullptr));
+    if (!h) return win_error("open " + path);
+    LARGE_INTEGER size{};
+    char last = '\n';
+    if (::GetFileSizeEx(h.get(), &size) && size.QuadPart > 0) {
+        OVERLAPPED at{};
+        at.Offset = static_cast<DWORD>((size.QuadPart - 1) & 0xffffffffu);
+        at.OffsetHigh = static_cast<DWORD>((size.QuadPart - 1) >> 32);
+        DWORD n = 0;
+        if (!::ReadFile(h.get(), &last, 1, &n, &at) || n != 1) last = '\n';
+    }
+    auto f = std::make_unique<WinAppendFile>(std::move(h));
+    if (!existed) (void)f->sync();
+    if (last != '\n') {
+        if (auto r = f->append("\n"); !r) return Unexpected(r.error());
+    }
+    return std::unique_ptr<AppendFile>(std::move(f));
+}
+
 std::vector<std::string> list_dir(const std::string& path) {
     std::vector<std::string> out;
     WIN32_FIND_DATAW fd;

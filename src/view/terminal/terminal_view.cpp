@@ -706,9 +706,39 @@ InputResult TerminalView::key(const KeyInput& in, const vt::InputModes& modes, s
     ev.action = in.action;
     ev.text = in.text;
     ev.logical = in.logical;
-    if (!vt::InputEncoder::encode_key(ev, modes, opts_.encoder, out)) return InputResult::ignored;
-    scroll_to(0);   // typing returns to the live screen
+    ev.mods = modifier_key_mods(in, ev.mods);
+    const auto k = static_cast<std::size_t>(in.key);
+    const bool tracked = k < keys_down_.size();
+    // A release is reported only for a key whose press reached the program.
+    if (in.action == vt::KeyAction::Release && (!tracked || !keys_down_[k])) return InputResult::ignored;
+    if (tracked) keys_down_[k] = in.action != vt::KeyAction::Release;
+    if (!vt::InputEncoder::encode_key(ev, modes, opts_.encoder, out)) {
+        if (tracked && in.action != vt::KeyAction::Release) keys_down_[k] = false;
+        return InputResult::ignored;
+    }
+    if (in.action != vt::KeyAction::Release) scroll_to(0);   // typing returns to the live screen
     return InputResult::sent;
+}
+
+uint8_t TerminalView::modifier_key_mods(const KeyInput& in, uint8_t mods) {
+    // A modifier key's own event carries its modifier as it is after the event: set on the press,
+    // cleared on the release unless the other side's key is still down (kitty protocol). The OSes
+    // differ on whether the state they report includes the event.
+    uint8_t bit = 0;
+    uint16_t other = 0;
+    switch (in.key) {
+        case vt::Key::left_shift: bit = vt::kModShift, other = kPmRShift; break;
+        case vt::Key::right_shift: bit = vt::kModShift, other = kPmLShift; break;
+        case vt::Key::left_ctrl: bit = vt::kModCtrl, other = kPmRCtrl; break;
+        case vt::Key::right_ctrl: bit = vt::kModCtrl, other = kPmLCtrl; break;
+        case vt::Key::left_alt: bit = vt::kModAlt, other = kPmRAlt; break;
+        case vt::Key::right_alt: bit = vt::kModAlt, other = kPmLAlt; break;
+        case vt::Key::left_super: bit = vt::kModSuper, other = kPmRSuper; break;
+        case vt::Key::right_super: bit = vt::kModSuper, other = kPmLSuper; break;
+        default: return mods;
+    }
+    if (in.action != vt::KeyAction::Release || (in.mods & other)) return static_cast<uint8_t>(mods | bit);
+    return static_cast<uint8_t>(mods & ~bit);
 }
 
 namespace {
@@ -804,6 +834,7 @@ void TerminalView::paste(std::u8string_view text, const vt::InputModes& modes, s
 
 void TerminalView::focus(bool focused, const vt::InputModes& modes, std::string& out) {
     set_focused(focused);
+    if (!focused) keys_down_.reset();   // the releases go to another window
     vt::InputEncoder::encode_focus(focused, modes, out);
 }
 

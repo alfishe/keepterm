@@ -338,7 +338,14 @@ void PaneSession::set_focused(bool on) {
 }
 
 void PaneSession::key(const ui::KeyEvent& k) {
-    if (k.composing || k.action == platform::KeyAction::release) return;
+    if (k.composing) return;
+    if (k.action == platform::KeyAction::release) {
+        // Reported only when the program asked for event types (kitty) and had the press.
+        if (copy_.active() || read_only_) return;
+        std::string out;
+        if (tv_->key(to_key_input(k), modes(), out) == view::InputResult::sent) send(out);
+        return;
+    }
     restart_blink();
     if (copy_.active()) {
         view::CopyMode::Action a = view::CopyMode::Action::None;
@@ -391,7 +398,9 @@ void PaneSession::text(std::string_view t) {
     if (t.empty() || read_only_) return;
     restart_blink();
     tv_->scroll_to(0);
-    send(t);
+    std::string out;
+    tv_->text(std::u8string_view(reinterpret_cast<const char8_t*>(t.data()), t.size()), modes(), out);
+    send(out);
     if (env_.request_frame) env_.request_frame();
 }
 

@@ -20,6 +20,7 @@
 // static; the cursor blinks through set_cursor_blink_hidden), scroll_delta reuse, IME preedit.
 #pragma once
 
+#include <bitset>
 #include <chrono>
 #include <cstdint>
 #include <memory>
@@ -53,6 +54,8 @@ enum PlatformMods : uint16_t {
     kPmAltGr = 1u << 4,
     kPmCaps = 1u << 5,
     kPmNum = 1u << 6,
+    kPmLShift = 1u << 8, kPmRShift = 1u << 9, kPmLCtrl = 1u << 10, kPmRCtrl = 1u << 11,
+    kPmLAlt = 1u << 12, kPmRAlt = 1u << 13, kPmLSuper = 1u << 14, kPmRSuper = 1u << 15,
 };
 uint8_t to_vt_mods(uint16_t platform_mods);   // xterm order for the encoder
 
@@ -214,6 +217,10 @@ public:
 
     // Input. `modes` are the frame's InputModes. Bytes are appended to `out`.
     InputResult key(const KeyInput&, const vt::InputModes&, std::string& out);
+    // Text that came without a key (an IME commit), as the program asked for it.
+    void text(std::u8string_view t, const vt::InputModes& modes, std::string& out) const {
+        vt::InputEncoder::encode_text(t, modes, opts_.encoder, out);
+    }
     InputResult pointer(const PointerInput&, const vt::InputModes&, std::string& out);
     InputResult wheel(const WheelInput&, const vt::InputModes&, std::string& out);
     void paste(std::u8string_view text, const vt::InputModes&, std::string& out);
@@ -290,7 +297,11 @@ private:
     std::vector<render::Quad> cursor_quads_;
 
     // Pointer state for drags (1002) and releases.
+    static uint8_t modifier_key_mods(const KeyInput&, uint8_t mods);
     PointerButton held_ = PointerButton::none;
+    // Keys whose press reached the program: only their releases are reported (kitty event
+    // types), so a key the keymap took does not send a release alone.
+    std::bitset<256> keys_down_;
     float wheel_accum_ = 0;
 
     // Scratch.

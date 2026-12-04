@@ -20,6 +20,7 @@ struct PaneSample {
     // The pane's folder (pane_cwd): the agent session's registered folder, else the shell's.
     std::string cwd;
     std::string saved_agent, saved_agent_session;   // the agent session the host would resume
+    std::string saved_agent_dir;
     bool agent_restore = true;
     bool at_prompt = false;
     // The foreground command line (the shell's child: argv joined by spaces, a login '-' dropped),

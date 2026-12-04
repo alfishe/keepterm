@@ -83,6 +83,11 @@ void Terminal::csi_dispatch(const Sequence& s) {
     // Raw value of top-level parameter n (0 when absent), for parameters whose default is 0.
     const auto raw = [&p](std::size_t n) { return p.get(n, 0); };
 
+    if (s.final == 'u' && s.prefix != 0 && im.empty()) {
+        if (opts_.kitty_keyboard) kitty_keys(s);
+        return;
+    }
+
     if (s.prefix == 0 && im.empty()) {
         switch (s.final) {
             case '@': insert_chars(count(0)); return;
@@ -803,6 +808,54 @@ void Terminal::set_dec_mode(uint16_t mode, bool on) {
         default:
             break;
     }
+}
+
+// ------------------------------------------------------------------ kitty keyboard protocol
+
+void KittyKeyStack::set(uint8_t f, unsigned mode) {
+    f &= kKittyAllFlags;
+    switch (mode) {
+        case 1: flags[top] = f; break;
+        case 2: flags[top] = static_cast<uint8_t>(flags[top] | f); break;
+        case 3: flags[top] = static_cast<uint8_t>(flags[top] & ~f); break;
+        default: break;
+    }
+}
+
+void KittyKeyStack::push(uint8_t f) {
+    top = static_cast<uint8_t>((top + 1u) % kSize);
+    flags[top] = static_cast<uint8_t>(f & kKittyAllFlags);
+}
+
+void KittyKeyStack::pop(unsigned n) {
+    if (n >= kSize) {
+        *this = KittyKeyStack{};
+        return;
+    }
+    for (unsigned i = 0; i < n; ++i) {
+        flags[top] = 0;
+        top = static_cast<uint8_t>((top + kSize - 1u) % kSize);
+    }
+}
+
+void Terminal::sync_kitty_flags() {
+    const uint8_t f = kitty_stack().current();
+    if (f == modes_.kitty_flags) return;
+    modes_.kitty_flags = f;
+    notify_modes();
+}
+
+void Terminal::kitty_keys(const Sequence& s) {
+    const Params& p = s.params;
+    const auto raw = [&p](std::size_t n) { return p.get(n, 0); };
+    switch (s.prefix) {
+        case '?': reply("\x1b[?" + num(kitty_stack().current()) + "u"); return;
+        case '=': kitty_stack().set(static_cast<uint8_t>(std::min<uint16_t>(raw(0), 255)), p.get(1, 1)); break;
+        case '>': kitty_stack().push(static_cast<uint8_t>(std::min<uint16_t>(raw(0), 255))); break;
+        case '<': kitty_stack().pop(p.get(0, 1)); break;
+        default: return;
+    }
+    sync_kitty_flags();
 }
 
 }  // namespace kt::vt
