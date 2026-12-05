@@ -28,6 +28,7 @@ struct WindowPlacement {
     std::string monitor_id;        // stable id (later step; ignored for now)
     bool        maximized = false;
     bool        fullscreen = false;
+    bool        minimized = false;     // placement() only; rect is not the normal frame then
 };
 
 // A screen's work area (without the taskbar, Dock, panels) in the coordinates of
@@ -118,6 +119,8 @@ public:
     // The user moves or sizes the window (a system size-move loop, or a frame drag from the
     // hit test): focus changes in between are not the user going elsewhere.
     virtual void on_move_size(bool /*active*/) {}
+    // The window's position changed (by the user, the window manager or set_placement).
+    virtual void on_moved() {}
     virtual void on_occluded(bool /*occluded*/) {}  // minimized or fully covered: stop rendering
     // The window system dropped the surface contents (X11 Expose without backing store,
     // WM_PAINT on Win32): the next frame must have full damage.

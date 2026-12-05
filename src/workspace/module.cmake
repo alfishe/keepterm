@@ -36,7 +36,8 @@ kt_module(kt_workspace
     workspace/yaml.cpp
     workspace/project_file.cpp
     workspace/gzip.cpp
-    workspace/audit.cpp)
+    workspace/audit.cpp
+    workspace/window_frame.cpp)
 find_package(Threads REQUIRED)
 target_link_libraries(kt_workspace PUBLIC kt_base kt_session_proto kt_agents PRIVATE kt_platform_core kt_zlib Threads::Threads)
 

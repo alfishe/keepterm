@@ -7,6 +7,7 @@
 //   SessionBinder     binder.h: pane <-> session host; the view reports link events to it.
 //   PersistScheduler  persist.h: debounced atomic saves of workspace.json.
 //   UsageStore        usage.h: palette_usage.json.
+//   record_window_placement, start_placement  window_frame.h: a main window's frame.
 //   WorkspaceRuntime  runtime.h: all of the above wired to the disk and real session hosts.
 //
 // Threading: everything on the UI thread. Async results come back through the Poster.
@@ -67,4 +68,5 @@
 #include "workspace/split_tree.h"
 #include "workspace/state.h"
 #include "workspace/usage.h"
+#include "workspace/window_frame.h"
 #include "workspace/workspace.h"

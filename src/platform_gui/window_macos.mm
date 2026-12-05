@@ -285,6 +285,7 @@ public:
                          static_cast<float>(content.size.width), static_cast<float>(content.size.height)};
         p.maximized = window_.zoomed;
         p.fullscreen = is_fullscreen();
+        p.minimized = window_.miniaturized;
         return p;
     }
 
@@ -754,6 +755,10 @@ using kt::platform::MouseEvent;
 - (void)windowDidChangeOcclusionState:(NSNotification*)n {
     NSWindow* w = n.object;
     if (self.owner) self.owner->on_occlusion((w.occlusionState & NSWindowOcclusionStateVisible) == 0);
+}
+- (void)windowDidMove:(NSNotification*)n {
+    (void)n;
+    if (self.owner) self.owner->listener().on_moved();
 }
 - (void)windowDidChangeScreen:(NSNotification*)n {
     (void)n;

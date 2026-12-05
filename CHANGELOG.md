@@ -7,6 +7,11 @@ start a new empty `[Unreleased]`, and push the tag `vX.Y.Z`.
 
 ## [Unreleased]
 
+- **Window size and position are kept:** the main window opens where it was at the last quit, with its size, and
+  maximized or full screen if it was. Before, the frame was never recorded and every start opened a 1100 x 700 window.
+  The frame is taken a moment after a move or resize ends and at quit; a maximized, full screen or minimized window
+  keeps the normal frame it had before. On X11 the requested position is now the client area's (static gravity), so a
+  window manager no longer shifts the window down by its title bar at each start.
 - **Kitty keyboard protocol:** programs can ask for it (`CSI > flags u`) and query it (`CSI ? u`); every flag is
   supported: unambiguous keys, press, repeat and release events, alternate keys (shifted and base layout), all keys as
   escape codes, and the text of a key. The main and alternate screens keep their own flag stacks. Programs that probe

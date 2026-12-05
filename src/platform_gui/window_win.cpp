@@ -182,6 +182,7 @@ public:
         pl.rect = detail::to_dip(wr.left, wr.top, px_.w, px_.h, scale_);
         pl.maximized = IsZoomed(hwnd_) != FALSE;
         pl.fullscreen = fullscreen_;
+        pl.minimized = IsIconic(hwnd_) != FALSE;
         return pl;
     }
 
@@ -314,6 +315,7 @@ public:
                 return 0;
             }
             case WM_SIZE: on_size(w, l); return 0;
+            case WM_MOVE: l_.on_moved(); return 0;
             case WM_GETMINMAXINFO: {
                 auto* mm = reinterpret_cast<MINMAXINFO*>(l);
                 RECT rc{0, 0, detail::dip_to_px(min_size_.w, scale_), detail::dip_to_px(min_size_.h, scale_)};

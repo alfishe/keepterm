@@ -22,7 +22,7 @@ class X11Platform;
 struct Atoms {
     Atom clipboard, primary, utf8_string, targets, text, string, incr, kt_selection, atom, cardinal;
     Atom wm_protocols, wm_delete_window, net_wm_ping, net_wm_name, net_wm_pid, net_wm_icon, net_wm_state,
-        net_wm_state_fullscreen, net_wm_state_demands_attention, net_wm_state_max_vert, net_wm_state_max_horz, net_wm_window_type,
+        net_wm_state_fullscreen, net_wm_state_demands_attention, net_wm_state_max_vert, net_wm_state_max_horz, net_wm_state_hidden, net_wm_window_type,
         net_wm_window_type_normal, resource_manager;
     // The quick terminal and screens.
     Atom net_wm_state_above, net_wm_state_sticky, net_wm_state_skip_taskbar, net_wm_state_skip_pager, motif_wm_hints,

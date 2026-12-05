@@ -501,6 +501,7 @@ Result<void> X11Platform::init() {
     atoms_.net_wm_state_demands_attention = atom("_NET_WM_STATE_DEMANDS_ATTENTION");
     atoms_.net_wm_state_max_vert = atom("_NET_WM_STATE_MAXIMIZED_VERT");
     atoms_.net_wm_state_max_horz = atom("_NET_WM_STATE_MAXIMIZED_HORZ");
+    atoms_.net_wm_state_hidden = atom("_NET_WM_STATE_HIDDEN");
     atoms_.net_wm_window_type = atom("_NET_WM_WINDOW_TYPE");
     atoms_.net_wm_window_type_normal = atom("_NET_WM_WINDOW_TYPE_NORMAL");
     atoms_.resource_manager = XA_RESOURCE_MANAGER;

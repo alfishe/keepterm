@@ -88,7 +88,11 @@ public:
         XClassHint ch{id.data(), id.data()};
         x_.XSetClassHint(dpy, win_, &ch);
         XSizeHints sh{};
-        sh.flags = PMinSize | (x || y || quick_ ? (PPosition | USPosition) : 0) | (quick_ ? (PSize | USSize) : 0);
+        // StaticGravity: a requested position is the client area's, the frame goes around it, as
+        // placement() reports it (the default NorthWest would put the frame there and every
+        // restore would move the window down by the title bar).
+        sh.flags = PMinSize | PWinGravity | (x || y || quick_ ? (PPosition | USPosition) : 0) | (quick_ ? (PSize | USSize) : 0);
+        sh.win_gravity = StaticGravity;
         sh.width = px_.w;
         sh.height = px_.h;
         sh.min_width = std::max(1, detail::dip_to_px(d.min_size.w, scale_));
@@ -176,6 +180,27 @@ public:
         x_.XTranslateCoordinates(p_.dpy(), win_, p_.root(), 0, 0, &rx, &ry, &child);
         pl.rect = detail::to_dip(rx, ry, px_.w, px_.h, scale_);
         pl.fullscreen = fullscreen_;
+        // The window manager's view (EWMH): maximized both ways, minimized.
+        Atom type = 0;
+        int format = 0;
+        unsigned long n = 0, after = 0;
+        unsigned char* data = nullptr;
+        if (x_.XGetWindowProperty(p_.dpy(), win_, p_.atoms().net_wm_state, 0, 64, False, XA_ATOM, &type, &format, &n,
+                                  &after, &data) == Success &&
+            data) {
+            if (format == 32) {
+                const auto* st = reinterpret_cast<const Atom*>(data);
+                bool vert = false, horz = false;
+                for (unsigned long i = 0; i < n; ++i) {
+                    vert = vert || st[i] == p_.atoms().net_wm_state_max_vert;
+                    horz = horz || st[i] == p_.atoms().net_wm_state_max_horz;
+                    pl.minimized = pl.minimized || st[i] == p_.atoms().net_wm_state_hidden;
+                    pl.fullscreen = pl.fullscreen || st[i] == p_.atoms().net_wm_state_fullscreen;
+                }
+                pl.maximized = vert && horz;
+            }
+            x_.XFree(data);
+        }
         return pl;
     }
 
@@ -338,6 +363,7 @@ public:
             }
             case ConfigureNotify: {
                 if (e.xconfigure.window != win_) break;
+                l_.on_moved();
                 const PxSize px{e.xconfigure.width, e.xconfigure.height};
                 if (px == px_) break;
                 px_ = px;

@@ -84,6 +84,7 @@
 #include "workspace/presets.h"
 #include "workspace/runtime.h"
 #include "workspace/workspace.h"
+#include "workspace/window_frame.h"
 
 #ifdef __APPLE__
 #include "app/mac_window.h"
@@ -659,6 +660,7 @@ public:
     }
 
     ~MainWindow() override {
+        record_frame();
         dying_ = true;
         appearance_.reset();
         ws_sub_.reset();
@@ -682,6 +684,7 @@ public:
 
     ws::WindowId window_id() const { return window_id_; }
     void close_native() {
+        record_frame();
         if (rt_) rt_->flush();
         if (win_) win_->close();
         else if (quick_) core_.quick_closed(this);
@@ -713,6 +716,7 @@ public:
     }
 
     void on_resized(platform::PxSize px, platform::DipSize dip) override {
+        schedule_frame_record();
         if (!r_) return;
         px_ = px;
         r_->resize(render::PxSize{px.w, px.h}, scale_);
@@ -753,8 +757,33 @@ public:
         win_->request_frame();
     }
 
+    void on_moved() override { schedule_frame_record(); }
+
+    // The window's frame goes to the model (and so to the state file) a moment after the last
+    // move or resize: a drag, a live resize or a full screen animation settles first.
+    void schedule_frame_record() {
+        if (quick_ || dying_) return;
+        const std::uint64_t gen = ++frame_gen_;
+        p_.loop().add_timer(Clock::now() + std::chrono::milliseconds(400), [this, gen, alive = std::weak_ptr<bool>(alive_)] {
+            if (auto a = alive.lock(); a && *a && gen == frame_gen_ && !moving_) record_frame();
+        });
+    }
+
+    void record_frame() {
+        if (quick_ || !win_ || !rt_) return;
+        const platform::WindowPlacement pl = win_->placement();
+        ws::WindowPlacementNow now;
+        now.rect = ws::RectDip{pl.rect.x, pl.rect.y, pl.rect.w, pl.rect.h};
+        now.scale = win_->scale();
+        now.maximized = pl.maximized;
+        now.fullscreen = pl.fullscreen;
+        now.minimized = pl.minimized;
+        (void)ws::record_window_placement(model(), window_id_, now);   // NotFound: closed in the model
+    }
+
     void on_move_size(bool active) override {
         moving_ = active;
+        if (!active) schedule_frame_record();
         // A drag of the panel is not leaving it: it keeps the keys afterwards.
         if (!active && quick_ && core_.quick_shown && win_ && !win_->focused()) win_->show(true);
     }
@@ -2453,6 +2482,7 @@ public:
         if (exit_started_) return;
         exit_started_ = true;
         log::info("gui", restart ? "restart: ending the sessions" : "exit: ending the sessions");
+        record_frame();
         if (rt_) {
             rt_->binder().stop();
             rt_->flush();
@@ -2780,6 +2810,7 @@ public:
     }
 
     cmd::Status save_workspace() override {
+        record_frame();
         if (rt_) rt_->flush();
         toast(std::string(ui::tr("Workspace saved")));
         return {};
@@ -4146,14 +4177,18 @@ private:
 
         if (!start_workspace(first)) return false;
 
-        // The window: the saved frame, else 1100 x 700 DIPs.
+        // The window: the saved frame and state, else 1100 x 700 DIPs.
         platform::WindowDesc wd;
         wd.title = u8"keepterm";
         wd.min_size = platform::DipSize{480, 300};
         wd.placement.rect = platform::DipRect{0, 0, 1100, 700};
-        if (const ws::WindowState* w = model().window(window_id_); w && w->frame.w >= 480 && w->frame.h >= 300) {
-            wd.placement.rect = platform::DipRect{static_cast<float>(w->frame.x), static_cast<float>(w->frame.y),
-                                                  static_cast<float>(w->frame.w), static_cast<float>(w->frame.h)};
+        if (!quick_) {
+            const ws::StartPlacement sp = ws::start_placement(model().window(window_id_), 480, 300);
+            if (sp.rect)
+                wd.placement.rect = platform::DipRect{static_cast<float>(sp.rect->x), static_cast<float>(sp.rect->y),
+                                                      static_cast<float>(sp.rect->w), static_cast<float>(sp.rect->h)};
+            wd.placement.maximized = sp.maximized;
+            wd.placement.fullscreen = sp.fullscreen;
         }
         if (place_) wd.placement.rect = *place_;
         if (quick_) {
@@ -5617,6 +5652,7 @@ private:
     const bool quick_;
     platform::CursorShape ui_cursor_ = platform::CursorShape::arrow;   // what the toolkit asked for
     bool moving_ = false;        // the user moves or sizes the window
+    std::uint64_t frame_gen_ = 0;   // the last scheduled frame record (schedule_frame_record)
     bool edge_cursor_ = false;                                          // a panel edge's resize cursor is up                        // the quick terminal panel
     PaneEnv env_;
     float font_pt_ = 12.0f, default_pt_ = 12.0f;
