@@ -28,12 +28,12 @@ namespace field {
 // ProjectChanged
 inline constexpr std::uint32_t kName = 1u << 0, kColor = 1u << 1, kShell = 1u << 2, kPath = 1u << 3;
 // TabChanged
-inline constexpr std::uint32_t kTitle = 1u << 0, kPinned = 1u << 1;
+inline constexpr std::uint32_t kTitle = 1u << 0, kPinned = 1u << 1, kTabColor = 1u << 2;
 // PaneChanged
 inline constexpr std::uint32_t kCwd = 1u << 0, kAttention = 1u << 1, kPrivate = 1u << 2, kAgent = 1u << 3,
                                kSession = 1u << 4, kRestore = 1u << 5, kBind = 1u << 6, kPaneShell = 1u << 7,
                                kAgentPending = 1u << 8, kPendingRun = 1u << 9,
-                               kReadOnly = 1u << 10;
+                               kReadOnly = 1u << 10, kPaneColor = 1u << 11;
 // PaneRemoved: the shell ended by itself (no kill was sent); kDetached: the pane left the model
 // but its session keeps running (preset Replace with "keep sessions", detach_tab).
 inline constexpr std::uint32_t kExited = 1u << 0, kDetached = 1u << 1;

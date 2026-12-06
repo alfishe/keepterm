@@ -7,6 +7,23 @@ start a new empty `[Unreleased]`, and push the tag `vX.Y.Z`.
 
 ## [Unreleased]
 
+- **Colors for projects, tabs and panes:** a palette of 32 colors (8 hues in 4 tones, the same in the light and dark
+  themes) replaces the 9 project colors. A tab and a pane can have a color of their own; without one, a tab shows its
+  project's and a pane its tab's. The colors show as bars: next to the project and tab names in the sidebar (thinner
+  and paler for a tab that inherits), in the title bar's `project › tab`, in each pane header, and as the focused
+  pane's frame; the project's folder icon takes its color. The terminal is never tinted. The Color item of the
+  project, tab and pane menus opens a grid of the colors (pointer or arrow keys); the same from the command palette
+  (Color Project…, Color Tab…, Color Pane…) and the CLI: `keepterm project color`, `tab color`, `pane color` take a
+  color's key (`light-teal`), its name, a hue alone or `none`. Layouts save and apply tab and pane colors. Project
+  colors saved by earlier builds read as the light tone of their hue; yellow, purple and gray, which the palette names
+  differently, read as no color.
+- **Sessions in the status bar popover:** its new first page lists one row per console session with the memory and
+  CPU of the session's whole process tree, sortable, flat or grouped by project. A session unfolds into its processes
+  in place; a double click goes to its pane. The detail shows memory and CPU charts, peak memory, CPU time, the
+  folder and the top processes, with Go to Pane, Processes and Kill Session. Processes and Agent follow as before.
+  The popover's charts of ended processes and closed panes are dropped after their span, so a popover left open does
+  not grow.
+
 - **Window size and position are kept:** the main window opens where it was at the last quit, with its size, and
   maximized or full screen if it was. Before, the frame was never recorded and every start opened a 1100 x 700 window.
   The frame is taken a moment after a move or resize ends and at quit; a maximized, full screen or minimized window

@@ -30,6 +30,16 @@ std::string agent_title(const std::string& id);     // "claude" -> "Claude Code"
 std::string context_line(const AgentStats& a);
 Icon agent_icon(std::string_view agent);           // Icon::agent for known agents
 Color agent_color(const Theme&, std::string_view agent);
+// A tab's color bar in the sidebar: a color of its own gets the full 4 px, the project's an
+// inherited 3 px; the selected tab's is at full strength, the others' muted (an inherited one more).
+struct TabBar {
+    float width = 4, alpha = 1;
+    bool operator==(const TabBar&) const = default;
+};
+TabBar tab_bar(const TabItem&, bool selected);
+// The "Color" item of the project, tab and pane menus: a submenu with `none_label` ("No color",
+// "As project", "As tab"; checked when `current` is none) above the palette grid.
+MenuItem color_menu_item(TagColor current, std::string none_label, std::function<void(TagColor)> set);
 
 class MainView;
 
@@ -113,6 +123,7 @@ private:
     MainView& mv_;
     PaneKey pane_;
     Box* header_ = nullptr;
+    ColorBar* bar_ = nullptr;
     IconView* icon_ = nullptr;
     Label* title_ = nullptr;
     Label* cwd_ = nullptr;
@@ -126,6 +137,7 @@ private:
     Label* exit_label_ = nullptr;
     TerminalWidget* term_ = nullptr;
     bool focused_ = false, multi_ = false;
+    TagColor color_;              // the pane's shown color: its header bar and focus frame
     Animated dim_;
     // A press on the header (not on its buttons) may become a pane drag.
     bool grab_ = false, dragging_ = false;
@@ -264,7 +276,11 @@ private:
     Button* sidebar_btn_ = nullptr;   // shown only while the sidebar is hidden
     Button* search_btn_ = nullptr;    // shown only while the sidebar is hidden
     Widget* title_box_ = nullptr;
-    Label* title_ = nullptr;
+    Label* title_ = nullptr;      // the project
+    ColorBar* project_bar_ = nullptr;
+    Label* sep_ = nullptr;        // "›"
+    ColorBar* tab_bar_ = nullptr;
+    Label* tab_ = nullptr;        // the tab's title
     Label* path_ = nullptr;
     ResourceIndicator* indicator_ = nullptr;
 };
@@ -369,6 +385,9 @@ public:
     void terminal_focused(PaneKey) override;
     void rename_project_dialog(ProjectKey);
     void rename_tab_dialog(TabKey);
+    // The color picker of a project, a tab or a pane as a menu under the title bar (command palette).
+    enum class ColorTarget : uint8_t { project, tab, pane };
+    void color_picker(ColorTarget, uint64_t key);
     void confirm_remove_project(ProjectKey);
 
     void arrange(const Rect&) override;

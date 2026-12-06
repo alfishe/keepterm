@@ -254,6 +254,30 @@ void IconView::paint(PaintContext& p) const {
     p.dl.icon(icon_, size_, {px_round((b.w - size_) / 2, p.scale), px_round((b.h - size_) / 2, p.scale)}, c);
 }
 
+// ---------------------------------------------------------------- ColorBar
+
+ColorBar::ColorBar(float w, float h, std::string id) : Widget(std::move(id)), w_(w), h_(h), bar_w_(w) {
+    set_hit_testable(false);
+    style().shrink = 0;
+}
+
+void ColorBar::set(TagColor c, float width, float alpha) {
+    width = std::clamp(width, 1.0f, w_);
+    alpha = std::clamp(alpha, 0.0f, 1.0f);
+    if (c == color_ && width == bar_w_ && alpha == alpha_) return;
+    color_ = c;
+    bar_w_ = width;
+    alpha_ = alpha;
+    invalidate_paint();
+}
+
+void ColorBar::paint(PaintContext& p) const {
+    if (color_.none()) return;
+    const Rect b = local_bounds();
+    const float y = px_round((b.h - h_) / 2, p.scale);
+    p.dl.round_rect(Rect{0, y, bar_w_, h_}, std::min(1.5f, bar_w_ / 2), p.theme.tag(color_).fade(alpha_));
+}
+
 // ---------------------------------------------------------------- Button
 
 Button::Button(std::string label, std::function<void()> on_click, Kind kind, std::string id)

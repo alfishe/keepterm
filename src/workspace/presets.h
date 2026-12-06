@@ -53,6 +53,7 @@ struct PresetPane {
     std::optional<ShellSpec> shell;
     std::optional<std::string> run;                 // typed once the prompt is ready
     std::optional<agents::AgentResume> agent;
+    ColorTag color;
     bool operator==(const PresetPane&) const;
 };
 
@@ -76,6 +77,7 @@ struct PresetNode {
 
 struct PresetTab {
     std::optional<std::string> title;
+    ColorTag color;
     PresetNode layout;
     std::size_t focused = 0;                        // leaf index in tree order
     bool operator==(const PresetTab&) const = default;

@@ -97,6 +97,9 @@ namespace {
 using platform::Clock;
 namespace cmd = commands;
 
+constexpr const char* kColorUsage =
+    "colors: none, a hue (red orange amber green teal blue violet pink) or soft-, light-, strong-, deep- and a hue";
+
 #ifdef __APPLE__
 constexpr bool kMac = true;
 #else
@@ -921,6 +924,28 @@ public:
         mv_->rename_tab_dialog(t->id);
         return {};
     }
+    cmd::Status begin_color(cmd::ColorScope sc) override {
+        const ui::WorkspaceSnapshot& s = adapter_->snapshot();
+        const ui::TabItem* t = s.shown_tab();
+        using T = ui::MainView::ColorTarget;
+        switch (sc) {
+            case cmd::ColorScope::Project: {
+                const ui::ProjectItem* p = s.shown_project();
+                if (!p || p->scratch) return no("project color");
+                mv_->color_picker(T::project, p->id);
+                return {};
+            }
+            case cmd::ColorScope::Tab:
+                if (!t) return no("tab color");
+                mv_->color_picker(T::tab, t->id);
+                return {};
+            case cmd::ColorScope::Pane:
+                if (!t || !t->focused) return no("pane color");
+                mv_->color_picker(T::pane, t->focused);
+                return {};
+        }
+        return no("colors");
+    }
     cmd::Status begin_rename_project() override {
         const ui::ProjectItem* p = adapter_->snapshot().shown_project();
         if (!p || p->scratch) return no("rename project");
@@ -1264,6 +1289,10 @@ public:
             ro.id = "read_only";
             ro.checked = pi->read_only;
             items.push_back(ro);
+            items.push_back(ui::color_menu_item(pi->color, std::string(ui::tr("As Tab")), [this, k](ui::TagColor c) {
+                adapter_->set_pane_color(k, c);
+                mv_->sync();
+            }));
             items.push_back(ui::MenuItem::sep());
             ui::MenuItem pr;
             pr.label = std::string(ui::tr("Processes\xE2\x80\xA6"));
@@ -1358,9 +1387,9 @@ public:
         if (!ep) return;
         control::Server::Info info{KT_VERSION, {"status",        "pane.list",          "pane.run",       "pane.dump",      "pane.inspect", "pane.split",
                                           "pane.focus",    "pane.close",         "pane.key",       "pane.zoom",      "pane.resize_split",
-                                          "pane.equalize", "pane.private", "pane.read_only",       "pane.restart",   "project.list",   "project.create",
+                                          "pane.equalize", "pane.private", "pane.read_only", "pane.color", "pane.restart",   "project.list",   "project.create",
                                           "project.select", "project.rename",    "project.color",  "project.remove", "tab.list",
-                                          "tab.new",       "tab.select",         "tab.move",       "tab.move_to_project", "tab.rename",
+                                          "tab.new",       "tab.select",         "tab.move",       "tab.move_to_project", "tab.rename", "tab.color",
                                           "tab.close",     "window.list",        "window.focus",   "window.new",     "window.close",   "quick_terminal.toggle", "quick_terminal.show", "quick_terminal.hide", "quick_terminal.status", "session.kill",   "agent.list",
                                           "agent.forget",  "layout.save",        "layout.apply",   "app.exit",       "app.restart",
                                           "command.run"}};
@@ -1803,7 +1832,7 @@ public:
         p.set("id", cs(pid == ws::kScratchProject ? std::string("scratch") : pid.to_string()));
         p.set("name", cs(model().display_name(pid)));
         p.set("path", cs(pr ? pr->path : std::string()));
-        p.set("color", cs(std::string(ws::to_string(pr ? pr->color : ws::ColorTag::None))));
+        p.set("color", cs(ws::to_string(pr ? pr->color : ws::ColorTag::None)));
         std::size_t panes = 0;
         if (w)
             for (const ws::Tab& t : w->tabs) panes += t.tree.panes().size();
@@ -1824,6 +1853,8 @@ public:
         j.set("renamed", CJ::boolean(t.title_override.has_value()));
         j.set("panes", CJ::integer(static_cast<int64_t>(t.tree.panes().size())));
         j.set("pinned", CJ::boolean(t.pinned));
+        j.set("color", cs(ws::to_string(t.color)));
+        j.set("effective_color", cs(ws::to_string(model().effective_color(t.id))));
         j.set("zoomed", CJ::boolean(t.zoomed.has_value()));
         j.set("selected", CJ::boolean(shown && shown->id == t.id));
         return j;
@@ -1889,7 +1920,7 @@ public:
             }
             if (cmd_name == "project.color") {
                 const auto c = ws::color_from_string(lower(args.str_or("color")));
-                if (!c) return control::error_response(id, control::kUsage, "colors: none red orange yellow green teal blue purple pink gray");
+                if (!c) return control::error_response(id, control::kUsage, kColorUsage);
                 if (auto r = model().set_project_color(*pid, *c); !r) return ws_fail(id, r.error());
                 return ok(project_json(*pid));
             }
@@ -1943,7 +1974,7 @@ public:
                 return ok(std::move(d));
             }
             const std::string want = args.str_or("tab");
-            if (want.empty() && cmd_name != "tab.rename" && cmd_name != "tab.close")
+            if (want.empty() && cmd_name != "tab.rename" && cmd_name != "tab.close" && cmd_name != "tab.color")
                 return control::error_response(id, control::kTargetRequired, "name the tab");
             auto tid = ctl_tab(want, *pid, why);
             if (!tid) return fail();
@@ -1981,6 +2012,12 @@ public:
                 std::optional<std::size_t> at;
                 if (args.int_or("slot", 0) > 0) at = static_cast<std::size_t>(args.int_or("slot", 1) - 1);
                 if (auto r = model().move_tab_to_project(*tid, *to, at); !r) return ws_fail(id, r.error());
+                return ok(tab_now());
+            }
+            if (cmd_name == "tab.color") {
+                const auto c = ws::color_from_string(lower(args.str_or("color")));
+                if (!c) return control::error_response(id, control::kUsage, kColorUsage);
+                if (auto r = model().set_tab_color(*tid, *c); !r) return ws_fail(id, r.error());
                 return ok(tab_now());
             }
             if (cmd_name == "tab.rename") {
@@ -2040,7 +2077,7 @@ public:
         // ---------------------------------------------------------------- panes
         if (cmd_name == "pane.inspect" || cmd_name == "pane.split" || cmd_name == "pane.focus" || cmd_name == "pane.close" ||
             cmd_name == "pane.key" || cmd_name == "pane.zoom" || cmd_name == "pane.resize_split" || cmd_name == "pane.equalize" ||
-            cmd_name == "pane.private" || cmd_name == "pane.read_only" || cmd_name == "pane.restart") {
+            cmd_name == "pane.private" || cmd_name == "pane.read_only" || cmd_name == "pane.color" || cmd_name == "pane.restart") {
             auto pid = ctl_target_pane(args, why);
             if (!pid) return fail();
             const ws::Pane* mp = model().pane(*pid);
@@ -2170,6 +2207,14 @@ public:
                 const bool want = args.get("on") ? args.bool_or("on", true) : !mp->is_private;
                 if (auto r = model().set_pane_private(*pid, want); !r) return ws_fail(id, r.error());
                 d.set("private", CJ::boolean(want));
+                return ok(std::move(d));
+            }
+            if (cmd_name == "pane.color") {
+                const auto c = ws::color_from_string(lower(args.str_or("color")));
+                if (!c) return control::error_response(id, control::kUsage, kColorUsage);
+                if (auto r = model().set_pane_color(*pid, *c); !r) return ws_fail(id, r.error());
+                d.set("color", cs(ws::to_string(*c)));
+                d.set("effective_color", cs(ws::to_string(model().effective_color(*pid))));
                 return ok(std::move(d));
             }
             if (cmd_name == "pane.read_only") {
@@ -4848,7 +4893,7 @@ private:
                 auto v = session::json::Value::object();
                 v.set("id", session::json::Value::string(pr->id.to_string()));
                 v.set("name", session::json::Value::string(pr->name));
-                if (pr->color != ws::ColorTag::None) v.set("color", session::json::Value::string(std::string(ws::to_string(pr->color))));
+                if (!pr->color.none()) v.set("color", session::json::Value::string(ws::to_string(pr->color)));
                 if (!pr->path.empty()) v.set("path", session::json::Value::string(session::tilde_path(pr->path, home)));
                 project = v.dump(false);
             }
@@ -5085,6 +5130,16 @@ private:
         h.refresh = [this] {
             if (monitor_) monitor_->poke();
             refresh_agent_limits(std::chrono::seconds(10));
+        };
+        h.go_to_pane = [this](ui::PaneKey k) {
+            const auto pid = adapter_->pane_id(k);
+            if (!pid) return;
+            const auto loc = model().locate(*pid);
+            if (!loc) return;
+            ctl_show_tab(loc->tab);
+            (void)model().focus_pane(*pid);
+            mv_->sync();
+            mv_->focus_active_pane();
         };
         panel_ = ui::show_resource_panel(*uiw_, *adapter_, std::move(h), scope, anchor, above);
         if (monitor_) monitor_->poke();

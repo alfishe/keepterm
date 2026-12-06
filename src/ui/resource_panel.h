@@ -1,4 +1,7 @@
-// The resource popover. Left: a live tree project → tab → pane (session)
+// The resource popover. Sessions (the first page): one row per console session (pane) with the
+// memory and CPU of its whole process tree, flat or grouped by project, a session unfolding into
+// its processes; the selected one's charts, peak, CPU time, top processes, and Go to Pane,
+// Processes and Kill Session. Processes: a live tree project → tab → pane (session)
 // → processes with PID, memory and CPU, sortable by memory or CPU, with a selection. Right: the
 // selected node: memory and CPU charts over the time the panel is open, the memory breakdown,
 // CPU time, threads, start time, command line, folder, containment; for a group the top
@@ -64,7 +67,7 @@ void split_session_tree(ProcItem whole, SessionTree& out);
 struct ResourceScope {
     enum class Kind : uint8_t { all, project, tab, pane } kind = Kind::all;
     uint64_t key = 0;                   // ProjectKey, TabKey or PaneKey
-    // The page to open on: 0 the last one used, 1 Processes, 2 Agent.
+    // The page to open on: 0 the last one used, 1 Processes, 2 Agent, 3 Sessions.
     uint8_t page = 0;
 };
 
@@ -73,6 +76,8 @@ struct ResourcePanelHooks {
     std::function<void(const ProcItem&, bool tree)> kill;   // after the user confirmed
     std::function<void(const std::string&)> copy;
     std::function<void()> refresh;   // ask the agents for their figures now (the agent page opened)
+    // Show a pane (its tab selected, the terminal focused). Called after the popover closed.
+    std::function<void(PaneKey)> go_to_pane;
 };
 
 class ResourceTable;
@@ -95,6 +100,12 @@ public:
         PaneKey pane = 0;               // pane rows and the row of a single-pane tab
         float context = -1;             // agent context fill 0..1 (pane rows), -1 = not reported
         bool has_children = false, collapsed = false, killable = false, valid = true;
+        Icon icon = Icon::none;         // set: the row's icon (session rows)
+        TagColor color;                 // session and project rows of the Sessions page: their color bar
+        bool session_page = false;      // a row of the Sessions page
+        std::string where;              // session rows: "project › tab"
+        std::string tab;                // session rows: the tab's title
+        uint32_t processes = 0;         // session and project rows: the user's processes below
         std::string containment;        // pane rows (and tab rows of a single pane)
         std::string overhead;           // "keepterm overhead: 2 processes, 12 MB" (pane / tab rows)
         ProcItem proc;                  // process rows: the node; children = every descendant, flat
@@ -109,8 +120,9 @@ public:
     uint64_t selected() const { return selected_; }
     const Row* selected_row() const;
     void set_expanded(bool large);
-    // The popover's two pages: the process tree with its figures, and the agents' sessions.
-    enum class Page : uint8_t { processes, agent };
+    // The popover's pages: the console sessions, the process tree with its figures, and the
+    // agents' sessions.
+    enum class Page : uint8_t { sessions, processes, agent };
     void set_page(Page p);
     Page page() const { return page_; }
     // Sorts by `s`; the same column again flips the direction. Name and PID start ascending,
@@ -123,6 +135,15 @@ public:
     const std::vector<Row>& rows() const { return rows_; }
     std::string as_text() const;
     void confirm_kill(size_t row, bool tree);
+    // Sessions page: grouped by project or flat.
+    void set_grouped(bool by_project);
+    bool grouped() const { return grouped_; }
+    // Closes the popover and shows the pane (hooks.go_to_pane).
+    void go_to_pane(PaneKey);
+    // The Processes page on the pane's row.
+    void show_in_processes(PaneKey);
+    // Asks, then ends every process of the session (the user's, not keepterm's).
+    void confirm_kill_session(PaneKey);
     void paint(PaintContext&) const override;
     Insets paint_outset() const override { return Insets::all(24); }
     std::string describe() const override;
@@ -130,6 +151,15 @@ public:
 
 private:
     void add_proc(const ProcItem& p, int depth, std::vector<Row>& out);
+    struct Totals {
+        uint64_t memory = 0;
+        float cpu = 0;
+        size_t sessions = 0, processes = 0;
+        bool any = false;
+        std::string name;
+    };
+    void session_rows(std::vector<Row>& out, Totals& t);
+    void session_detail(const Row& r);
     bool before(const std::string& an, uint32_t ap, uint64_t am, float ac, float ax, const std::string& bn, uint32_t bp,
                 uint64_t bm, float bc, float bx) const;
     void update_detail();
@@ -142,10 +172,17 @@ private:
     Sort sort_ = Sort::memory;
     bool desc_ = true;
     std::set<uint64_t> collapsed_;
+    std::set<uint64_t> session_toggled_;   // Sessions page: unfolded sessions, folded projects
+    bool grouped_ = false;
     std::vector<Row> rows_;
     uint64_t selected_ = 0;
     bool large_ = false;
     std::map<uint64_t, std::vector<float>> mem_hist_, cpu_hist_;
+    std::map<uint64_t, uint64_t> last_seen_;   // the tick a row's figures were last recorded
+    uint64_t ticks_ = 0;
+public:
+    size_t chart_count() const { return mem_hist_.size(); }   // tests: charts kept
+private:
     Label* title_ = nullptr;
     Box* detail_ = nullptr;
     Button* expand_ = nullptr;
@@ -157,7 +194,9 @@ private:
     Box* agent_ = nullptr;
     ScrollView* agent_scroll_ = nullptr;   // holds agent_
     SegmentedControl* pages_ = nullptr;
-    Page page_ = Page::processes;
+    SegmentedControl* group_ = nullptr;
+    Widget* group_box_ = nullptr;
+    Page page_ = Page::sessions;
     std::string agent_sig_;          // what the Agent page shows, to rebuild only on change
     float tree_w_ = 0;               // the tree's width (fits the names, see fit_tree_width)
 };

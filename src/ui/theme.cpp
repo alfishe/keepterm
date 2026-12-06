@@ -70,9 +70,6 @@ Theme Theme::derive(const ThemeSource& s) {
     // the theme. A black hairline (dark) separates it from the content.
     t.sidebar_bg = light ? Color::rgb(0xE9E8EA) : Color::rgb(0x4B4A4D);
     t.sidebar_border = light ? Color::rgb(0x000000, 0.12f) : Color::rgb(0x000000, 0.85f);
-    const uint32_t dark_tags[10] = {0, 0xF87171, 0xFB923C, 0xFACC15, 0x4ADE80, 0x2DD4BF, 0x60A5FA, 0xC084FC, 0xF472B6, 0x9CA3AF};
-    const uint32_t light_tags[10] = {0, 0xDC2626, 0xEA580C, 0xCA8A04, 0x16A34A, 0x0D9488, 0x2563EB, 0x9333EA, 0xDB2777, 0x6B7280};
-    for (size_t i = 0; i < 10; ++i) t.tags[i] = i == 0 ? t.fg_muted : Color::rgb(light ? light_tags[i] : dark_tags[i]);
     return t;
 }
 

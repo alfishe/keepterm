@@ -18,8 +18,19 @@
 
 namespace kt::ws {
 
-enum class ColorTag : std::uint8_t { None, Red, Orange, Yellow, Green, Teal, Blue, Purple, Pink, Gray };
-std::string_view to_string(ColorTag);
+// A color of the tag palette (base/palette.h) or none. A tab without one shows its project's, a
+// pane without one its tab's (effective_color).
+struct ColorTag {
+    std::int8_t index = -1;                       // kt::palette index, -1 = none
+    static const ColorTag None;
+    static constexpr ColorTag of(int i) { return ColorTag{static_cast<std::int8_t>(i)}; }
+    constexpr bool none() const { return index < 0; }
+    constexpr bool operator==(const ColorTag&) const = default;
+};
+inline constexpr ColorTag ColorTag::None{};
+// The palette key ("light-teal") or "none".
+std::string to_string(ColorTag);
+// A palette key (see palette::from_key) or "none"/""; nullopt for anything else.
 std::optional<ColorTag> color_from_string(std::string_view);
 
 struct ShellSpec {                  // per project or per pane
@@ -77,6 +88,7 @@ struct Pane {
     bool is_private = false;                   // no history on disk
     bool read_only = false;                    // typing, paste and CLI input are refused (pane.read_only)
     std::optional<agents::AgentResume> agent_resume;   // persisted
+    ColorTag color;                            // none = the tab's
     json::Value extra;
 
     // Transient.
@@ -98,6 +110,7 @@ struct Tab {
     PaneId focused;
     std::optional<PaneId> zoomed;
     bool pinned = false;                         // tab.pin / tab.unpin
+    ColorTag color;                              // none = the project's
     json::Value extra;
 
     std::vector<PaneId> focus_history;           // transient: MRU, most recent first, max 16

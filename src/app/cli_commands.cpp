@@ -57,7 +57,7 @@ const std::vector<CmdSpec>& specs() {
         {"project", "select", "project.select", {"project"}, {}, false, "show a project in the window"},
         {"project", "rename", "project.rename", {"project", "name"}, {}, false, "rename a project"},
         {"project", "color", "project.color", {"project", "color"}, {}, false,
-         "none red orange yellow green teal blue purple pink gray"},
+         "color a project: none, a hue (red orange amber green teal blue violet pink) or tone-hue (soft-, light-, strong-, deep-)"},
         {"project", "remove", "project.remove", {"project"}, {kForce}, false, "remove a project and end its sessions"},
         {"tab", "list", "tab.list", {}, {kProject, {"--all", "all", Kind::Bool}}, false, "tabs of a project (--all: of every project)"},
         {"tab", "new", "tab.new", {},
@@ -70,6 +70,8 @@ const std::vector<CmdSpec>& specs() {
          "move a tab with its sessions to another project"},
         {"tab", "rename", "tab.rename", {"?tab", "?title"}, {kProject, {"--reset", "reset", Kind::Bool}}, false,
          "rename a tab (--reset: back to the automatic title)"},
+        {"tab", "color", "tab.color", {"color"}, {kProject, {"--tab", "tab", Kind::Str}}, false,
+         "color a tab (none: the project's color)"},
         {"tab", "close", "tab.close", {"?tab"}, {kProject, kForce}, false, "close a tab"},
         {"pane", "inspect", "pane.inspect", {}, {}, true, "everything about a pane"},
         {"pane", "split", "pane.split", {},
@@ -85,6 +87,7 @@ const std::vector<CmdSpec>& specs() {
         {"pane", "equalize", "pane.equalize", {}, {}, true, "equal sizes for the panes of the tab"},
         {"pane", "private", "pane.private", {}, {kOn, kOff}, true, "history saving off for a pane (toggle by default)"},
         {"pane", "read-only", "pane.read_only", {}, {kOn, kOff}, true, "ignore typing in a pane (toggle by default)"},
+        {"pane", "color", "pane.color", {"color"}, {}, true, "color a pane (none: the tab's color)"},
         {"pane", "restart", "pane.restart", {}, {kForce}, true, "new shell in the pane's folder, history kept"},
         {"window", "list", "window.list", {}, {}, false, "windows"},
         {"window", "focus", "window.focus", {"?window"}, {}, false, "bring a window (default: the key one) to front"},
@@ -162,10 +165,11 @@ void print_human(std::string_view wire, const json::Value& d) {
     if (wire == "tab.list") {
         if (auto a = array_of(d, "tabs"))
             for (const json::Value& t : *a)
-                std::printf("%s %2lld  %s  %s  %lld pane%s%s  %s\n", t.bool_or("selected", false) ? "*" : " ",
+                std::printf("%s %2lld  %s  %s  %lld pane%s%s  %s%s\n", t.bool_or("selected", false) ? "*" : " ",
                             static_cast<long long>(t.int_or("index", 0)), pad(short_id(t.str_or("id")), 8).c_str(),
                             pad(t.str_or("title"), 24).c_str(), static_cast<long long>(t.int_or("panes", 0)),
-                            t.int_or("panes", 0) == 1 ? "" : "s", t.bool_or("zoomed", false) ? " (zoomed)" : "", t.str_or("project").c_str());
+                            t.int_or("panes", 0) == 1 ? "" : "s", t.bool_or("zoomed", false) ? " (zoomed)" : "", t.str_or("project").c_str(),
+                            t.str_or("color", "none") != "none" ? ("  [" + t.str_or("color") + "]").c_str() : "");
         return;
     }
     if (wire == "window.list") {

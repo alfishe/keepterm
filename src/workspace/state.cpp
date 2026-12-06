@@ -140,6 +140,7 @@ Value pane_json(const Pane& p) {
     if (p.read_only) v.set("read_only", Value::boolean(true));
     if (p.shell) v.set("shell", shell_json(*p.shell));
     if (p.agent_resume) v.set("agent", agent_json(*p.agent_resume));
+    if (!p.color.none()) v.set("color", str(to_string(p.color)));
     return v;
 }
 
@@ -150,6 +151,7 @@ Value tab_json(const Tab& t, const StateSnapshot& s) {
     v.set("focused", str(t.focused.to_string()));
     if (t.zoomed) v.set("zoomed", str(t.zoomed->to_string()));
     if (t.pinned) v.set("pinned", Value::boolean(true));
+    if (!t.color.none()) v.set("color", str(to_string(t.color)));
     v.set("tree", t.tree.to_json([&](PaneId id) {
         auto it = s.panes.find(id);
         if (it != s.panes.end()) return pane_json(it->second);
@@ -184,7 +186,7 @@ Value project_json(const Project& p) {
     v.set("id", str(p.id.to_string()));
     v.set("name", str(p.name));
     v.set("path", str(p.path));
-    if (p.color != ColorTag::None) v.set("color", str(to_string(p.color)));
+    if (!p.color.none()) v.set("color", str(to_string(p.color)));
     if (p.shell) v.set("shell", shell_json(*p.shell));
     return v;
 }
@@ -384,7 +386,9 @@ struct Reader {
         if (const Value* ro = v.get("read_only")) p.read_only = ro->as_bool().value_or(false);
         p.shell = shell(v.get("shell"));
         p.agent_resume = agent(v.get("agent"));
-        p.extra = extra_of(v, {"id", "session", "cwd", "cwd_source", "attention", "private", "read_only", "shell", "agent"});
+        p.color = color_from_string(string_or(v, "color", "none")).value_or(ColorTag::None);
+        p.extra = extra_of(v, {"id", "session", "cwd", "cwd_source", "attention", "private", "read_only", "shell", "agent",
+                               "color"});
         s.panes[p.id] = std::move(p);
         return id;
     }
@@ -419,7 +423,8 @@ struct Reader {
         if (auto f = ref_id<PaneId>(v, "focused")) t.focused = *f;
         if (auto z = ref_id<PaneId>(v, "zoomed")) t.zoomed = *z;
         if (const Value* pin = v.get("pinned")) t.pinned = pin->as_bool().value_or(false);
-        t.extra = extra_of(v, {"id", "title", "focused", "zoomed", "pinned", "tree"});
+        t.color = color_from_string(string_or(v, "color", "none")).value_or(ColorTag::None);
+        t.extra = extra_of(v, {"id", "title", "focused", "zoomed", "pinned", "color", "tree"});
         return t;
     }
 

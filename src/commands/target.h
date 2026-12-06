@@ -27,6 +27,7 @@ using Status = Expected<void, Error>;
 
 enum class Dir : std::uint8_t { Left, Right, Up, Down };
 enum class SplitDir : std::uint8_t { Right, Down, Auto };
+enum class ColorScope : std::uint8_t { Project, Tab, Pane };   // whose color a picker sets
 enum class ScrollTo : std::uint8_t { PageUp, PageDown, Top, Bottom };
 enum class FolderAction : std::uint8_t { OpenAsProject, AddProject, OpenAsTab };
 
@@ -87,6 +88,8 @@ public:
     virtual Status move_tab_to_project(std::string_view project_id) { (void)project_id; return no("move tab"); }
     virtual Status separate_all_panes() { return no("separate panes"); }
     virtual Status set_tab_pinned(bool pinned) { (void)pinned; return no("pinned tabs"); }
+    // The color picker for the current project, tab or pane.
+    virtual Status begin_color(ColorScope s) { (void)s; return no("colors"); }
 
     // ---- panes
     virtual Status close_pane(bool force) { (void)force; return no("close pane"); }

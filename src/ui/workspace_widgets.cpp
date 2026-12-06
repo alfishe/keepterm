@@ -149,6 +149,32 @@ StorageUsage storage_usage(uint64_t used, uint64_t limit) {
 
 Icon agent_icon(std::string_view agent) { return agent.empty() ? Icon::terminal : Icon::agent; }
 
+MenuItem color_menu_item(TagColor current, std::string none_label, std::function<void(TagColor)> set) {
+    MenuItem color;
+    color.label = std::string(tr("Color"));
+    color.id = "color";
+    MenuItem none;
+    none.label = std::move(none_label);
+    none.id = "color_none";
+    none.checked = current.none();
+    none.action = [set] {
+        if (set) set(TagColor{});
+    };
+    color.submenu.push_back(std::move(none));
+    color.submenu.push_back(MenuItem::sep());
+    MenuItem grid;
+    grid.label = std::string(tr("Colors"));
+    grid.id = "palette";
+    grid.palette = std::make_shared<MenuPalette>(MenuPalette{current, std::move(set)});
+    color.submenu.push_back(std::move(grid));
+    return color;
+}
+
+TabBar tab_bar(const TabItem& t, bool selected) {
+    const bool own = !t.color.none();
+    return TabBar{own ? 4.0f : 3.0f, selected ? 1.0f : own ? 0.8f : 0.55f};
+}
+
 Color agent_color(const Theme& t, std::string_view agent) {
     if (agent == "claude") return Color::rgb(0xD97757);
     if (agent == "codex") return t.scheme == Scheme::dark ? Color::rgb(0xE5E7EB) : Color::rgb(0x111827);
@@ -405,6 +431,7 @@ PaneFrame::PaneFrame(MainView& mv, PaneKey pane) : Widget("pane"), mv_(mv), pane
     h->style().padding = Insets{8, 0, 4, 0};
     h->style().shrink = 0;
     h->style().align_items = LayoutStyle::Align::Center;
+    bar_ = &h->emplace<ColorBar>(3.0f, 12.0f);
     icon_ = &h->emplace<IconView>(Icon::terminal, 12.0f, Tone::muted);
     title_ = &h->emplace<Label>("", TextStyle::small, Tone::normal, "title");
     title_->set_elide(Label::Elide::end);
@@ -452,6 +479,12 @@ PaneFrame::PaneFrame(MainView& mv, PaneKey pane) : Widget("pane"), mv_(mv), pane
 void PaneFrame::update(const PaneItem& p, bool focused, bool multi, bool zoomed) {
     const bool show_header = multi || zoomed;
     header_->set_visible(show_header);
+    bar_->set(p.shown_color, 3, 1);
+    bar_->set_visible(!p.shown_color.none());
+    if (p.shown_color != color_) {
+        color_ = p.shown_color;
+        invalidate_paint();
+    }
     std::string title = p.title.empty() ? (p.process.empty() ? std::string(tr("Shell")) : p.process) : p.title;
     title_->set_text(title);
     cwd_->set_text(home_relative(p.cwd, mv_.view().snapshot().home));
@@ -536,7 +569,8 @@ void PaneFrame::paint_over(PaintContext& p) const {
         p.dl.rect(tb, p.theme.dim_overlay.fade(d));
     }
     if (header_->visible()) p.dl.hairline(Rect{0, header_->frame().bottom() - 1, b.w, 1}, p.theme.border);
-    if (multi_ && focused_) p.dl.round_rect(b, 0, {}, 1, p.theme.accent.with_alpha(0.45f));
+    if (multi_ && focused_)
+        p.dl.round_rect(b, 0, {}, 1, color_.none() ? p.theme.accent.with_alpha(0.45f) : p.theme.tag(color_).with_alpha(0.9f));
 }
 
 // ---------------------------------------------------------------- dividers and splits
@@ -737,6 +771,7 @@ public:
     TabRow(MainView& mv, Sidebar& sb, TabKey tab) : SidebarRow(mv, sb, "tab"), tab_(tab), close_fade_(*this) {
         key = tab;
         style().padding = Insets{30, 0, 10, 0};
+        bar_ = &emplace<ColorBar>();
         icon_ = &emplace<IconView>(Icon::terminal, 14.0f, Tone::muted);
         title_ = &emplace<Label>("", TextStyle::body, Tone::normal, "title");
         title_->style().shrink = 1;
@@ -757,6 +792,8 @@ public:
         else icon_->set_color_fn([agent](const Theme& th) { return agent_color(th, agent); });
         attention_ = strongest(s, t.panes);
         set_selected(s.shown == p.id && p.active_tab == t.id);
+        const TabBar tb = tab_bar(t, selected_);
+        bar_->set(t.shown_color, tb.width, tb.alpha);
         set_tooltip(t.title);
         invalidate_paint();
     }
@@ -781,6 +818,7 @@ public:
 
 private:
     TabKey tab_;
+    ColorBar* bar_ = nullptr;
     IconView* icon_ = nullptr;
     Label* title_ = nullptr;
     Button* close_ = nullptr;
@@ -795,6 +833,7 @@ public:
         key = p;
         style().padding = Insets{10, 0, 10, 0};
         chevron_ = &emplace<IconView>(Icon::chevron_down, 12.0f, Tone::dim);
+        bar_ = &emplace<ColorBar>();
         folder_ = &emplace<IconView>(Icon::folder, 16.0f, Tone::muted);
         name_ = &emplace<Label>("", TextStyle::body_bold, Tone::normal, "name");
         name_->style().shrink = 1;
@@ -815,9 +854,10 @@ public:
         name_->set_text(p.name);
         chevron_->set_icon(p.expanded ? Icon::chevron_down : Icon::chevron_right);
         folder_->set_icon(p.scratch ? Icon::terminal : Icon::folder);
+        bar_->set(p.color, 4, 1);
         if (p.color != tag_) {
             tag_ = p.color;
-            if (tag_ == ProjectColor::none) folder_->set_color_fn({});
+            if (tag_.none()) folder_->set_color_fn({});
             else folder_->set_color_fn([c = tag_](const Theme& th) { return th.tag(c); });
         }
         std::vector<PaneKey> all;
@@ -852,13 +892,14 @@ public:
 private:
     ProjectKey project_;
     IconView* chevron_ = nullptr;
+    ColorBar* bar_ = nullptr;
     IconView* folder_ = nullptr;
     Label* name_ = nullptr;
     Label* count_ = nullptr;
     Button* plus_ = nullptr;
     Animated plus_fade_;
     bool expanded_ = true;
-    ProjectColor tag_ = ProjectColor::none;
+    TagColor tag_;
     Attention attention_ = Attention::idle;
 };
 
@@ -1386,15 +1427,30 @@ TitleBar::TitleBar(MainView& mv) : Widget("titlebar"), mv_(mv) {
         if (mv_.hooks().search_history) mv_.hooks().search_history();
     }, "search_history", 26);
     search_btn_ = &add(std::move(se));
-    // Macterm's two-line title: the project in bold, the folder below, dim.
+    // Macterm's two-line title, the first line "project › tab" with their color bars, the folder
+    // below, dim.
     auto title = column("title", 0);
     title->style().shrink = 1;
     title->style().min_w = 0;
     title->style().margin.l = 4;
-    title_ = &title->emplace<Label>("", TextStyle::body_bold, Tone::normal, "name");
+    auto crumb = row("crumb", 6);
+    crumb->style().align_items = LayoutStyle::Align::Center;
+    crumb->style().shrink = 1;
+    crumb->style().min_w = 0;
+    crumb->set_hit_testable(false);
+    project_bar_ = &crumb->emplace<ColorBar>(4.0f, 14.0f, "project_color");
+    title_ = &crumb->emplace<Label>("", TextStyle::body_bold, Tone::normal, "name");
     title_->set_elide(Label::Elide::end);
     title_->style().shrink = 1;
     title_->set_hit_testable(false);
+    sep_ = &crumb->emplace<Label>("\xE2\x80\xBA", TextStyle::body, Tone::muted, "sep");
+    sep_->set_hit_testable(false);
+    tab_bar_ = &crumb->emplace<ColorBar>(4.0f, 14.0f, "tab_color");
+    tab_ = &crumb->emplace<Label>("", TextStyle::body_bold, Tone::normal, "tab");
+    tab_->set_elide(Label::Elide::end);
+    tab_->style().shrink = 2;
+    tab_->set_hit_testable(false);
+    title->add(std::move(crumb));
     path_ = &title->emplace<Label>("", TextStyle::small, Tone::muted, "path");
     path_->set_elide(Label::Elide::middle);
     path_->style().shrink = 1;
@@ -1418,6 +1474,23 @@ void TitleBar::update(const WorkspaceSnapshot& s) {
                             : std::string("keepterm");
     title_->set_text(name);
     title_->set_tooltip(name);
+    // The project and the tab: muted project, bold tab; a bar only where there is a color.
+    const bool has_tab = t && !t->title.empty();
+    title_->set_tone(has_tab ? Tone::muted : Tone::normal);
+    title_->set_text_style(has_tab ? TextStyle::body : TextStyle::body_bold);
+    const TagColor pc = proj ? proj->color : TagColor{};
+    project_bar_->set(pc, 4, 1);
+    project_bar_->set_visible(!pc.none());
+    sep_->set_visible(has_tab);
+    tab_->set_visible(has_tab);
+    tab_->set_text(has_tab ? t->title : std::string());
+    tab_->set_tooltip(has_tab ? t->title : std::string());
+    const TagColor tc = t ? t->shown_color : TagColor{};
+    if (has_tab && t) {
+        const TabBar tb = tab_bar(*t, true);
+        tab_bar_->set(tc, tb.width, tb.alpha);
+    }
+    tab_bar_->set_visible(has_tab && !tc.none());
     const std::string cwd = fp ? fp->cwd : (proj ? proj->path : std::string());
     path_->set_text(folder_label(cwd));   // the full path is the tooltip
     path_->set_tooltip(cwd);
@@ -1809,26 +1882,11 @@ void MainView::project_menu(ProjectKey k, Vec2 at) {
     rn.enabled = !p->scratch;
     rn.action = [this, k] { rename_project_dialog(k); };
     items.push_back(rn);
-    MenuItem color;
-    color.label = std::string(tr("Color"));
+    MenuItem color = color_menu_item(p->color, std::string(tr("No Color")), [this, k](TagColor c) {
+        view_.set_project_color(k, c);
+        sync();
+    });
     color.enabled = !p->scratch;
-    static constexpr std::pair<ProjectColor, const char*> kColors[] = {
-        {ProjectColor::none, "None"},     {ProjectColor::red, "Red"},     {ProjectColor::orange, "Orange"},
-        {ProjectColor::yellow, "Yellow"}, {ProjectColor::green, "Green"}, {ProjectColor::teal, "Teal"},
-        {ProjectColor::blue, "Blue"},     {ProjectColor::purple, "Purple"}, {ProjectColor::pink, "Pink"},
-        {ProjectColor::gray, "Gray"}};
-    for (const auto& entry : kColors) {
-        const ProjectColor pc = entry.first;
-        MenuItem m;
-        m.label = std::string(tr(entry.second));
-        m.checked = p->color == pc;
-        if (pc != ProjectColor::none) m.swatch = w->theme().tag(pc);
-        m.action = [this, k, pc] {
-            view_.set_project_color(k, pc);
-            sync();
-        };
-        color.submenu.push_back(m);
-    }
     items.push_back(color);
     items.push_back(MenuItem::sep());
     const auto& ps = view_.snapshot().projects;
@@ -1888,6 +1946,10 @@ void MainView::tab_menu(TabKey k, Vec2 at) {
     rn.label = std::string(tr("Rename Tab\xE2\x80\xA6"));
     rn.action = [this, k] { rename_tab_dialog(k); };
     items.push_back(rn);
+    items.push_back(color_menu_item(t->color, std::string(tr(owner->scratch ? "No Color" : "As Project")), [this, k](TagColor c) {
+        view_.set_tab_color(k, c);
+        sync();
+    }));
     items.push_back(MenuItem::sep());
     MenuItem up;
     up.label = std::string(tr("Move Up"));
@@ -1911,7 +1973,7 @@ void MainView::tab_menu(TabKey k, Vec2 at) {
         if (p.id == owner->id) continue;
         MenuItem m;
         m.label = p.name;
-        if (p.color != ProjectColor::none) m.swatch = w->theme().tag(p.color);
+        if (!p.color.none()) m.swatch = w->theme().tag(p.color);
         m.action = [this, k, pk = p.id, n = p.tabs.size()] {
             view_.move_tab(k, pk, n);
             sync();
@@ -1959,6 +2021,38 @@ void rename_dialog(Window& w, std::string title, std::string current, std::funct
 }
 
 }  // namespace
+
+void MainView::color_picker(ColorTarget target, uint64_t key) {
+    Window* w = window();
+    if (!w) return;
+    const WorkspaceSnapshot& s = view_.snapshot();
+    std::optional<MenuItem> item;
+    if (target == ColorTarget::project) {
+        const ProjectItem* p = s.project(key);
+        if (!p || p->scratch) return;
+        item = color_menu_item(p->color, std::string(tr("No Color")), [this, key](TagColor c) {
+            view_.set_project_color(key, c);
+            sync();
+        });
+    } else if (target == ColorTarget::tab) {
+        const ProjectItem* owner = nullptr;
+        const TabItem* t = s.tab(key, &owner);
+        if (!t || !owner) return;
+        item = color_menu_item(t->color, std::string(tr(owner->scratch ? "No Color" : "As Project")), [this, key](TagColor c) {
+            view_.set_tab_color(key, c);
+            sync();
+        });
+    } else {
+        const PaneItem* pi = s.pane(key);
+        if (!pi) return;
+        item = color_menu_item(pi->color, std::string(tr("As Tab")), [this, key](TagColor c) {
+            view_.set_pane_color(key, c);
+            sync();
+        });
+    }
+    const Rect tb = titlebar_->bounds_in_window();
+    open_menu(*w, std::move(item->submenu), Vec2{tb.x + tb.w / 2 - 110, tb.bottom() + 4});
+}
 
 void MainView::rename_project_dialog(ProjectKey k) {
     Window* w = window();

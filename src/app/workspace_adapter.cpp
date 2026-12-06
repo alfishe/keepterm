@@ -6,8 +6,8 @@ namespace kt::app {
 
 namespace {
 
-ui::ProjectColor to_ui(ws::ColorTag c) { return static_cast<ui::ProjectColor>(static_cast<uint8_t>(c)); }
-ws::ColorTag to_ws(ui::ProjectColor c) { return static_cast<ws::ColorTag>(static_cast<uint8_t>(c)); }
+ui::TagColor to_ui(ws::ColorTag c) { return ui::TagColor{c.index}; }
+ws::ColorTag to_ws(ui::TagColor c) { return ws::ColorTag{c.index}; }
 
 ui::Attention to_ui(ws::Attention a) {
     switch (a) {
@@ -130,6 +130,8 @@ void WorkspaceAdapter::rebuild() const {
                         pi.cwd = mp->last_cwd;
                         pi.attention = to_ui(mp->attention);
                         pi.exited = mp->bind == ws::BindState::Ended;
+                        pi.color = to_ui(mp->color);
+                        pi.shown_color = !mp->color.none() ? pi.color : !t.color.none() ? to_ui(t.color) : item.color;
                         if (hooks_.pane_facts) hooks_.pane_facts(*mp, pi);
                         if (mp->bind == ws::BindState::Failed && pi.title.empty()) pi.title = "Session failed";
                     }
@@ -138,6 +140,8 @@ void WorkspaceAdapter::rebuild() const {
                 ti.focused = key(t.focused);
                 if (t.zoomed) ti.zoomed = key(*t.zoomed);
                 ti.pinned = t.pinned;
+                ti.color = to_ui(t.color);
+                ti.shown_color = !t.color.none() ? ti.color : item.color;
                 if (t.title_override) {
                     ti.title = *t.title_override;
                 } else if (const ui::PaneItem* fp = snap_.pane(ti.focused)) {
@@ -200,8 +204,16 @@ void WorkspaceAdapter::rename_project(ui::ProjectKey k, std::string name) {
     if (const auto id = project_id(k)) ok(ws_.rename_project(*id, std::move(name)));
 }
 
-void WorkspaceAdapter::set_project_color(ui::ProjectKey k, ui::ProjectColor c) {
+void WorkspaceAdapter::set_project_color(ui::ProjectKey k, ui::TagColor c) {
     if (const auto id = project_id(k)) ok(ws_.set_project_color(*id, to_ws(c)));
+}
+
+void WorkspaceAdapter::set_tab_color(ui::TabKey k, ui::TagColor c) {
+    if (const auto id = tab_id(k)) ok(ws_.set_tab_color(*id, to_ws(c)));
+}
+
+void WorkspaceAdapter::set_pane_color(ui::PaneKey k, ui::TagColor c) {
+    if (const auto id = pane_id(k)) ok(ws_.set_pane_color(*id, to_ws(c)));
 }
 
 void WorkspaceAdapter::move_project(ui::ProjectKey k, size_t to) {

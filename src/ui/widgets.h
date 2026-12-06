@@ -105,6 +105,28 @@ private:
     std::function<Color(const Theme&)> color_fn_;
 };
 
+// ---------------------------------------------------------------- ColorBar
+
+// The color mark of a project, a tab or a pane: a slim upright bar left of its name. Its slot
+// stays when it has no color, so names line up.
+class ColorBar : public Widget {
+public:
+    explicit ColorBar(float w = 4, float h = 14, std::string id = "color");
+    // `width`: <= the slot's width (a thinner bar for an inherited color); `alpha`: its strength.
+    void set(TagColor c, float width, float alpha);
+    TagColor color() const { return color_; }
+    void paint(PaintContext&) const override;
+    std::string describe() const override { return color_.none() ? std::string() : palette::key(color_.index); }
+
+protected:
+    Size intrinsic_size(Size) const override { return {w_, h_}; }
+
+private:
+    float w_, h_, bar_w_;
+    float alpha_ = 1;
+    TagColor color_;
+};
+
 // ---------------------------------------------------------------- Button
 
 class Button : public Widget {
@@ -415,6 +437,13 @@ WidgetId show_toast(Window&, const ToastSpec&);
 
 // ---------------------------------------------------------------- menus
 
+// The tag palette as a menu item: an 8 x 4 grid of swatches with the hovered (else the current)
+// color's name below. The caller puts the "inherit" or "No color" row above it as a plain item.
+struct MenuPalette {
+    TagColor current;
+    std::function<void(TagColor)> pick;
+};
+
 struct MenuItem {
     std::string label;
     std::string shortcut;          // display text ("⌘T", "Ctrl+Shift+T")
@@ -425,6 +454,7 @@ struct MenuItem {
     Icon icon = Icon::none;
     std::optional<Color> swatch;   // a color dot (project color menu)
     std::vector<MenuItem> submenu;
+    std::shared_ptr<const MenuPalette> palette;   // set: the swatch grid instead of a row
     std::string id;                // automation id; default: the label
     static MenuItem sep() {
         MenuItem m;
@@ -438,6 +468,7 @@ public:
     explicit Menu(std::vector<MenuItem> items, std::string id = "menu");
     const std::vector<MenuItem>& items() const { return items_; }
     std::optional<size_t> highlighted() const { return hl_; }
+    std::optional<int> highlighted_cell() const { return cell_; }   // in a palette item
     void activate(size_t i);
     void set_parent_menu(Menu* p) { parent_menu_ = p; }
 
@@ -455,11 +486,16 @@ protected:
 private:
     float row_y(size_t i) const;
     std::optional<size_t> item_at(float y) const;
+    // The palette cell under a point of item i (menu-local), if any.
+    std::optional<int> cell_at(size_t i, Vec2 local) const;
+    Rect cell_rect(size_t i, int cell) const;
+    void pick(size_t i, int cell);
     void open_submenu(size_t i);
     void close_submenu();
     void close_all();
     std::vector<MenuItem> items_;
     std::optional<size_t> hl_;
+    std::optional<int> cell_;      // the highlighted palette cell of item hl_
     Menu* parent_menu_ = nullptr;
     WidgetId sub_ = 0;
     std::optional<size_t> sub_index_;

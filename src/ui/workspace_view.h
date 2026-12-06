@@ -85,6 +85,8 @@ struct PaneItem {
     bool exited = false;
     std::optional<int> exit_code;
     bool read_only = false;
+    TagColor color;           // its own; none = the tab's
+    TagColor shown_color;     // its own, else the tab's, else the project's
 };
 
 struct TabItem {
@@ -94,12 +96,14 @@ struct TabItem {
     PaneKey focused = 0;
     std::optional<PaneKey> zoomed;
     bool pinned = false;
+    TagColor color;                   // its own; none = the project's
+    TagColor shown_color;             // its own, else the project's
 };
 
 struct ProjectItem {
     ProjectKey id = 0;
     std::string name, path;
-    ProjectColor color = ProjectColor::none;
+    TagColor color;
     std::vector<TabItem> tabs;        // display order
     TabKey active_tab = 0;
     bool expanded = true;
@@ -152,7 +156,7 @@ public:
     virtual void set_expanded(ProjectKey, bool) = 0;
     virtual void new_project() = 0;   // the host asks for a folder (dialog / picker)
     virtual void rename_project(ProjectKey, std::string name) = 0;
-    virtual void set_project_color(ProjectKey, ProjectColor) = 0;
+    virtual void set_project_color(ProjectKey, TagColor) = 0;
     virtual void move_project(ProjectKey, size_t to) = 0;
     virtual void remove_project(ProjectKey) = 0;
 
@@ -162,12 +166,14 @@ public:
     virtual void close_tab(TabKey) = 0;
     virtual void rename_tab(TabKey, std::string title) = 0;   // empty: back to the pane title
     virtual void move_tab(TabKey, ProjectKey to_project, size_t to) = 0;
+    virtual void set_tab_color(TabKey, TagColor) {}           // none: the project's
 
     // Panes.
     virtual void split(PaneKey, SplitDir) = 0;
     virtual void close_pane(PaneKey) = 0;
     virtual void focus_pane(PaneKey) = 0;
     virtual void toggle_zoom(PaneKey) = 0;
+    virtual void set_pane_color(PaneKey, TagColor) {}         // none: the tab's
     virtual void layout(TabKey, Rect area, float divider, std::vector<PaneRect>& panes,
                         std::vector<DividerRect>& dividers) const = 0;
     virtual void set_divider_ratio(TabKey, uint64_t ref, float ratio) = 0;

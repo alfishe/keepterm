@@ -7,6 +7,7 @@
 #include <optional>
 #include <string>
 
+#include "base/palette.h"
 #include "ui/geometry.h"
 
 namespace kt::ui {
@@ -22,7 +23,13 @@ struct ThemeSource {
     float unfocused_split_opacity = 0.7f;     // window.unfocused_split_opacity
 };
 
-enum class ProjectColor : uint8_t { none, red, orange, yellow, green, teal, blue, purple, pink, gray };
+// A color of the tag palette (base/palette.h) or none: what a project, a tab or a pane carries.
+struct TagColor {
+    int8_t index = -1;                       // palette index, -1 = none
+    static constexpr TagColor of(int i) { return TagColor{static_cast<int8_t>(i)}; }
+    constexpr bool none() const { return index < 0; }
+    constexpr bool operator==(const TagColor&) const = default;
+};
 
 struct FontRole {
     float size = 13;        // DIP, before ui.font_scale
@@ -37,7 +44,6 @@ struct Theme {
     Color accent, accent_soft, on_accent, success, warning, failure, scrim, shadow, dim_overlay;
     Color sidebar_bg;          // Macterm's sidebar material: a neutral gray, whatever the theme
     Color sidebar_border;      // the line between the sidebar and the content
-    std::array<Color, 10> tags{};   // ProjectColor, per scheme
 
     // Metrics (DIP).
     float radius_control = 6, radius_panel = 10, radius_keycap = 4;
@@ -53,7 +59,8 @@ struct Theme {
     FontRole large_title() const { return {20 * font_scale, true, false}; }
     FontRole mono_small() const { return {11 * font_scale, false, true}; }
 
-    Color tag(ProjectColor c) const { return tags[static_cast<size_t>(c)]; }
+    // The palette color, the same in both schemes; fg_muted for none.
+    Color tag(TagColor c) const { return c.none() ? fg_muted : Color::rgb(palette::rgb(c.index)); }
 
     // Tokens from a terminal theme. fg_muted is raised until it reaches 4.5:1 on bg.
     static Theme derive(const ThemeSource&);

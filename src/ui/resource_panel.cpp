@@ -19,6 +19,9 @@ constexpr size_t kHistory = 90;   // samples per node (3 minutes at the 2 s inte
 
 float px_round(float v, float s) { return std::round(v * s) / s; }
 
+// "1 process", "3 processes".
+std::string process_count(size_t n) { return std::to_string(n) + " " + std::string(n == 1 ? tr("process") : tr("processes")); }
+
 uint64_t kind_key(ResourcePanel::Row::Kind k, uint64_t id) { return (static_cast<uint64_t>(k) << 60) ^ id; }
 
 void flatten(const ProcItem& p, std::vector<ProcItem>& out) {
@@ -64,6 +67,12 @@ std::string format_cpu(float pct) {
     return buf;
 }
 
+// "keepterm overhead" of a session: "2 processes, 12 MB, 0.1% CPU".
+std::string overhead_text(const SessionTree& st) {
+    return process_count(st.overhead_processes) + ", " + format_bytes(st.overhead_memory) + ", " + format_cpu(st.overhead_cpu) + " " +
+           std::string(tr("CPU"));
+}
+
 // ---------------------------------------------------------------- the table
 
 class ResourceTable final : public Widget {
@@ -88,8 +97,12 @@ public:
             float x = 8 + static_cast<float>(r.depth) * kIndent;
             if (r.has_children) p.dl.icon(r.collapsed ? Icon::chevron_right : Icon::chevron_down, 10, {x, px_round(cy - 5, p.scale)}, t.fg_dim);
             x += 14;
-            Icon ic = Icon::none;
-            switch (r.kind) {
+            if (r.session_page && (r.kind == ResourcePanel::Row::Kind::pane || r.kind == ResourcePanel::Row::Kind::project)) {
+                if (!r.color.none()) p.dl.round_rect(Rect{x, px_round(cy - 6, p.scale), 3, 12}, 1, t.tag(r.color));
+                x += 8;
+            }
+            Icon ic = r.icon;
+            if (ic == Icon::none) switch (r.kind) {
                 case ResourcePanel::Row::Kind::project: ic = Icon::folder; break;
                 case ResourcePanel::Row::Kind::tab: ic = Icon::terminal; break;
                 case ResourcePanel::Row::Kind::pane: ic = r.detail.find("agent") != std::string::npos ? Icon::agent : Icon::split_right; break;
@@ -160,7 +173,12 @@ public:
         if (e.type == PointerEvent::Type::Press && e.button == platform::MouseButton::left && at) {
             const auto& r = rows[*at];
             const float chevron_x = 8 + static_cast<float>(r.depth) * kIndent;
-            if (r.has_children && (e.clicks >= 2 || (e.local.x >= chevron_x - 4 && e.local.x < chevron_x + 14))) {
+            const bool on_chevron = e.local.x >= chevron_x - 4 && e.local.x < chevron_x + 14;
+            if (r.session_page && r.kind == ResourcePanel::Row::Kind::pane && e.clicks >= 2 && !on_chevron) {
+                panel_.go_to_pane(r.pane);   // closes the popover
+                return EventResult::Handled;
+            }
+            if (r.has_children && ((e.clicks >= 2 && !r.session_page) || (e.local.x >= chevron_x - 4 && e.local.x < chevron_x + 14))) {
                 panel_.toggle(r.key);
             } else {
                 panel_.select(r.key);
@@ -293,7 +311,7 @@ private:
 };
 
 namespace {
-ResourcePanel::Page g_last_page = ResourcePanel::Page::processes;   // the page the popover reopens on
+ResourcePanel::Page g_last_page = ResourcePanel::Page::sessions;   // the page the popover reopens on
 }
 
 // ---------------------------------------------------------------- the panel
@@ -319,11 +337,22 @@ ResourcePanel::ResourcePanel(IWorkspaceView& view, ResourcePanelHooks hooks, Res
     auto ex = Button::icon_button(Icon::maximize, std::string(tr("Larger")), [this] { set_expanded(!large_); }, "expand", 22);
     expand_ = &head->add(std::move(ex));
     add(std::move(head));
-    auto seg = std::make_unique<SegmentedControl>(std::vector<std::string>{std::string(tr("Processes")), std::string(tr("Agent"))}, 0, "pages");
-    seg->on_change = [this](size_t i) { set_page(i == 1 ? Page::agent : Page::processes); };
+    auto seg = std::make_unique<SegmentedControl>(
+        std::vector<std::string>{std::string(tr("Sessions")), std::string(tr("Processes")), std::string(tr("Agent"))}, 0, "pages");
+    seg->on_change = [this](size_t i) { set_page(i == 0 ? Page::sessions : i == 1 ? Page::processes : Page::agent); };
     pages_ = seg.get();
     auto seg_row = row("pages_row", 0);
+    seg_row->style().align_items = LayoutStyle::Align::Center;
     seg_row->add(std::move(seg));
+    seg_row->add(spacer());
+    // Sessions page: flat, or under their projects.
+    auto gb = row("group", 6);
+    gb->style().align_items = LayoutStyle::Align::Center;
+    gb->emplace<Label>(std::string(tr("Group")), TextStyle::small, Tone::muted);
+    auto gs = std::make_unique<SegmentedControl>(std::vector<std::string>{std::string(tr("None")), std::string(tr("Project"))}, 0, "group_by");
+    gs->on_change = [this](size_t i) { set_grouped(i == 1); };
+    group_ = &gb->add(std::move(gs));
+    group_box_ = &seg_row->add(std::move(gb));
     add(std::move(seg_row));
     auto body = row("body", 8);
     body->style().align_items = LayoutStyle::Align::Stretch;
@@ -354,10 +383,11 @@ ResourcePanel::ResourcePanel(IWorkspaceView& view, ResourcePanelHooks hooks, Res
     agv->style().height = 380.0f;
     agv->set_visible(false);
     agent_scroll_ = &add(std::move(agv));
-    refresh();
-    const Page first = scope_.page == 1 ? Page::processes : (scope_.page == 2 ? Page::agent : g_last_page);
-    if (first == Page::agent) set_page(Page::agent);
-    else g_last_page = Page::processes;
+    const Page first = scope_.page == 1   ? Page::processes
+                       : scope_.page == 2 ? Page::agent
+                       : scope_.page == 3 ? Page::sessions
+                                          : g_last_page;
+    set_page(first);
 }
 
 void ResourcePanel::on_attached() { fit_tree_width(); }
@@ -403,16 +433,28 @@ void ResourcePanel::fit_tree_width() {
 void ResourcePanel::set_page(Page p) {
     page_ = p;
     g_last_page = p;
-    if (pages_) pages_->set_selected(p == Page::agent ? 1 : 0);
-    body_->set_visible(p == Page::processes);
+    if (pages_) pages_->set_selected(p == Page::sessions ? 0 : p == Page::processes ? 1 : 2);
+    body_->set_visible(p != Page::agent);
+    group_box_->set_visible(p == Page::sessions);
     agent_scroll_->set_visible(p == Page::agent);
     agent_sig_.clear();
+    // The two tables share the widget: rows, selection and the tree's width are per page.
+    selected_ = 0;
+    tree_w_ = 0;
+    refresh();
     if (p == Page::agent) {
         if (hooks_.refresh) hooks_.refresh();
         update_agent();
     }
     invalidate_layout();
     invalidate_paint();
+}
+
+void ResourcePanel::set_grouped(bool by_project) {
+    if (group_) group_->set_selected(by_project ? 1 : 0);
+    if (grouped_ == by_project) return;
+    grouped_ = by_project;
+    refresh();
 }
 
 std::vector<const PaneItem*> ResourcePanel::scope_agent_panes() const {
@@ -733,7 +775,14 @@ bool ResourcePanel::before(const std::string& an, uint32_t ap, uint64_t am, floa
 }
 
 void ResourcePanel::toggle(uint64_t key) {
-    if (!collapsed_.erase(key)) collapsed_.insert(key);
+    // The Sessions page folds its own way (sessions start folded, projects unfolded); the process
+    // rows below a session share the Processes page's state.
+    bool own = false;
+    if (page_ == Page::sessions)
+        for (const Row& r : rows_)
+            if (r.key == key) own = r.kind != Row::Kind::process;
+    std::set<uint64_t>& set = own ? session_toggled_ : collapsed_;
+    if (!set.erase(key)) set.insert(key);
     refresh();
 }
 
@@ -793,6 +842,28 @@ void ResourcePanel::add_proc(const ProcItem& p, int depth, std::vector<Row>& out
 }
 
 void ResourcePanel::refresh() {
+    if (page_ == Page::sessions) {
+        std::vector<Row> out;
+        Totals t;
+        session_rows(out, t);
+        rows_ = std::move(out);
+        title_->set_text(t.name);
+        std::string total;
+        if (t.any) {
+            total = format_bytes(t.memory) + " \xC2\xB7 " + format_cpu(t.cpu) + " " + std::string(tr("CPU")) + " \xC2\xB7 " +
+                    std::to_string(t.sessions) + " " + std::string(t.sessions == 1 ? tr("session") : tr("sessions")) + ", " +
+                    process_count(t.processes);
+        }
+        total_->set_text(total);
+        table_->set_count(rows_.size());
+        if (!selected_row() && !rows_.empty()) selected_ = rows_.front().key;
+        update_detail();
+        update_agent();
+        fit_tree_width();
+        invalidate_layout();
+        invalidate_paint();
+        return;
+    }
     static const ResourceTrees kEmpty;
     const ResourceTrees& trees = hooks_.trees ? hooks_.trees() : kEmpty;
     const WorkspaceSnapshot& s = view_.snapshot();
@@ -822,8 +893,7 @@ void ResourcePanel::refresh() {
             r.has_children = !st.roots.empty();
             r.containment = st.containment + " (" + st.accuracy + ")";
             if (st.overhead_processes)
-                r.overhead = std::to_string(st.overhead_processes) + " " + std::string(tr("processes")) + ", " + format_bytes(st.overhead_memory) +
-                             ", " + format_cpu(st.overhead_cpu) + " " + std::string(tr("CPU"));
+                r.overhead = overhead_text(st);
             for (const auto& root_proc : st.roots) flatten(root_proc, r.procs);
         } else {
             r.valid = pi.res.valid;
@@ -980,6 +1050,294 @@ void ResourcePanel::refresh() {
     invalidate_paint();
 }
 
+// The Sessions page: a row per pane in the scope, sorted like the rest; grouped, under a row per
+// project that sums its sessions. A session unfolds into its processes.
+void ResourcePanel::session_rows(std::vector<Row>& out, Totals& tot) {
+    static const ResourceTrees kEmpty;
+    const ResourceTrees& trees = hooks_.trees ? hooks_.trees() : kEmpty;
+    const WorkspaceSnapshot& s = view_.snapshot();
+    tot.name = std::string(tr("All Sessions"));
+    struct Session {
+        Row row;
+        std::vector<const ProcItem*> roots;
+    };
+    struct Group {
+        Row head;
+        std::vector<Session> sessions;
+    };
+    std::vector<Group> groups;
+    for (const ProjectItem& pr : s.projects) {
+        if (scope_.kind == ResourceScope::Kind::project && pr.id != scope_.key) continue;
+        Group g;
+        g.head.kind = Row::Kind::project;
+        g.head.session_page = true;
+        g.head.key = kind_key(Row::Kind::project, pr.id);
+        g.head.name = pr.name.empty() || pr.scratch ? std::string(tr(pr.name.empty() ? "Scratch" : pr.name)) : pr.name;
+        g.head.color = pr.color;
+        g.head.icon = pr.scratch ? Icon::terminal : Icon::folder;
+        for (const TabItem& t : pr.tabs) {
+            if (scope_.kind == ResourceScope::Kind::tab && t.id != scope_.key) continue;
+            for (PaneKey k : t.panes) {
+                if (scope_.kind == ResourceScope::Kind::pane && k != scope_.key) continue;
+                const PaneItem* pi = s.pane(k);
+                if (!pi) continue;
+                Session se;
+                Row& r = se.row;
+                r.kind = Row::Kind::pane;
+                r.session_page = true;
+                r.key = kind_key(Row::Kind::pane, k);
+                r.name = pane_name(*pi);
+                r.pane = k;
+                r.context = pi->context;
+                r.color = pi->shown_color;
+                r.icon = agent_icon(pi->agent);
+                r.tab = t.title.empty() ? std::string(tr("Shell")) : t.title;
+                r.where = g.head.name + " \xE2\x80\xBA " + r.tab;
+                if (auto it = trees.find(k); it != trees.end()) {
+                    const SessionTree& st = it->second;
+                    r.memory = st.memory;
+                    r.cpu = st.cpu;
+                    r.containment = st.containment + " (" + st.accuracy + ")";
+                    if (st.overhead_processes)
+                        r.overhead = overhead_text(st);
+                    for (const auto& root : st.roots) {
+                        flatten(root, r.procs);
+                        se.roots.push_back(&root);
+                        r.killable = r.killable || (root.killable && root.pid != 0);
+                    }
+                    r.tip = std::string(tr("Session ")) + st.session + " \xC2\xB7 " + st.containment + " \xC2\xB7 " + st.accuracy;
+                } else {
+                    r.valid = pi->res.valid;
+                    r.memory = pi->res.memory;
+                    r.cpu = pi->res.cpu;
+                }
+                r.processes = static_cast<uint32_t>(r.procs.size());
+                r.detail = grouped_ ? r.tab : r.where;   // grouped: the project heads its sessions
+                if (r.processes) r.args = process_count(r.processes);
+                r.has_children = !se.roots.empty();
+                r.collapsed = r.has_children && !session_toggled_.count(r.key);
+                g.head.memory += r.memory;
+                g.head.cpu += r.cpu;
+                g.head.processes += r.processes;
+                g.head.valid = g.head.valid && r.valid;
+                g.head.procs.insert(g.head.procs.end(), r.procs.begin(), r.procs.end());
+                tot.memory += r.memory;
+                tot.cpu += r.cpu;
+                tot.processes += r.processes;
+                ++tot.sessions;
+                tot.any = true;
+                g.sessions.push_back(std::move(se));
+            }
+        }
+        if (g.sessions.empty()) continue;
+        g.head.has_children = true;
+        g.head.collapsed = session_toggled_.count(g.head.key) != 0;
+        g.head.detail = std::to_string(g.sessions.size()) + " " + std::string(g.sessions.size() == 1 ? tr("session") : tr("sessions"));
+        groups.push_back(std::move(g));
+    }
+    if (scope_.kind != ResourceScope::Kind::all && groups.size() == 1) {
+        const Group& g = groups.front();
+        if (scope_.kind == ResourceScope::Kind::project) tot.name = g.head.name;
+        else if (scope_.kind == ResourceScope::Kind::tab || scope_.kind == ResourceScope::Kind::pane) tot.name = g.sessions.front().row.where;
+    }
+    auto by = [this](const Row& a, const Row& b) { return before(a.name, 0, a.memory, a.cpu, a.context, b.name, 0, b.memory, b.cpu, b.context); };
+    auto emit_session = [&](Session& se, int depth) {
+        se.row.depth = depth;
+        out.push_back(se.row);
+        if (se.row.collapsed) return;
+        std::stable_sort(se.roots.begin(), se.roots.end(), [this](const ProcItem* a, const ProcItem* b) {
+            return before(a->name, a->pid, a->subtree_memory, a->subtree_cpu, -1, b->name, b->pid, b->subtree_memory, b->subtree_cpu, -1);
+        });
+        for (const ProcItem* x : se.roots) add_proc(*x, depth + 1, out);
+    };
+    if (grouped_) {
+        std::stable_sort(groups.begin(), groups.end(), [&](const Group& a, const Group& b) { return by(a.head, b.head); });
+        for (Group& g : groups) {
+            out.push_back(g.head);
+            if (g.head.collapsed) continue;
+            std::stable_sort(g.sessions.begin(), g.sessions.end(), [&](const Session& a, const Session& b) { return by(a.row, b.row); });
+            for (Session& se : g.sessions) emit_session(se, 1);
+        }
+        return;
+    }
+    std::vector<Session*> all;
+    for (Group& g : groups)
+        for (Session& se : g.sessions) all.push_back(&se);
+    std::stable_sort(all.begin(), all.end(), [&](const Session* a, const Session* b) { return by(a->row, b->row); });
+    for (Session* se : all) emit_session(*se, 0);
+}
+
+namespace {
+
+// "claude, node ×3, ninja": the programs of a session, heaviest first, at most `max` names.
+std::string program_list(const std::vector<ProcItem>& procs, size_t max) {
+    std::vector<std::pair<std::string, std::pair<size_t, uint64_t>>> names;   // name -> count, memory
+    for (const ProcItem& p : procs) {
+        std::string n = p.name.empty() ? std::string("?") : p.name;
+        if (const auto sp = n.find(' '); sp != std::string::npos) n.resize(sp);
+        if (const auto sl = n.find_last_of("/\\"); sl != std::string::npos) n = n.substr(sl + 1);
+        auto it = std::find_if(names.begin(), names.end(), [&](const auto& e) { return e.first == n; });
+        if (it == names.end()) names.push_back({n, {1, p.memory}});
+        else {
+            ++it->second.first;
+            it->second.second += p.memory;
+        }
+    }
+    std::stable_sort(names.begin(), names.end(), [](const auto& a, const auto& b) { return a.second.second > b.second.second; });
+    std::string out;
+    for (size_t i = 0; i < names.size() && i < max; ++i) {
+        if (!out.empty()) out += ", ";
+        out += names[i].first;
+        if (names[i].second.first > 1) out += " \xC3\x97" + std::to_string(names[i].second.first);
+    }
+    if (names.size() > max) out += ", \xE2\x80\xA6";
+    return out;
+}
+
+}  // namespace
+
+// The right side for a session or a project row of the Sessions page.
+void ResourcePanel::session_detail(const Row& r) {
+    auto kv = [&](const char* key, const std::string& value) {
+        if (value.empty()) return;
+        auto line = row({}, 6);
+        auto& k = line->emplace<Label>(std::string(tr(key)), TextStyle::small, Tone::muted);
+        k.style().width = 110.0f;
+        k.style().shrink = 0;
+        auto& v = line->emplace<Label>(value, TextStyle::small, Tone::normal);
+        v.set_elide(Label::Elide::middle);
+        v.style().shrink = 1;
+        v.style().grow = 1;
+        v.style().basis = 0.0f;
+        v.set_tooltip(value);
+        detail_->add(std::move(line));
+    };
+    auto& gap = detail_->emplace<Widget>();
+    gap.style().height = 6.0f;
+    std::string procs = std::to_string(r.procs.size());
+    if (!r.procs.empty()) procs += " (" + program_list(r.procs, 5) + ")";
+    kv("Processes", procs);
+    if (auto mh = mem_hist_.find(r.key); mh != mem_hist_.end() && !mh->second.empty()) {
+        const float peak = *std::max_element(mh->second.begin(), mh->second.end());
+        kv("Peak memory", format_bytes(std::max<uint64_t>(r.memory, static_cast<uint64_t>(peak))));
+    }
+    uint64_t cpu_ns = 0;
+    for (const ProcItem& p : r.procs) cpu_ns += p.cpu_ns;
+    if (cpu_ns) kv("CPU time", duration_text(cpu_ns / 1000000));
+    const PaneItem* pi = r.kind == Row::Kind::pane ? view_.snapshot().pane(r.pane) : nullptr;
+    if (pi) {
+        if (!pi->agent.empty()) kv("State", agent_state(*pi));
+        else if (pi->exited) kv("State", std::string(tr("exited")));
+        kv("Folder", pi->cwd);
+        if (!r.containment.empty()) kv("Containment", r.containment);
+        if (!r.overhead.empty()) kv("keepterm overhead", r.overhead);
+    }
+    // The heaviest processes (a session) or sessions (a project), memory and CPU side by side.
+    auto& h = detail_->emplace<Label>(std::string(tr(r.kind == Row::Kind::pane ? "Top processes" : "Heaviest sessions")),
+                                      TextStyle::small_bold, Tone::muted, "top");
+    h.style().margin.t = 8;
+    std::vector<std::pair<std::string, std::pair<uint64_t, float>>> top;
+    if (r.kind == Row::Kind::pane) {
+        for (const ProcItem& p : r.procs) top.push_back({p.name, {p.memory, p.cpu}});
+    } else {
+        // The sessions of the project, whatever is folded: build them again from the rows' source.
+        std::vector<Row> rows;
+        Totals t;
+        const bool g = grouped_;
+        const auto toggled = session_toggled_;
+        grouped_ = true;
+        session_toggled_.clear();
+        session_rows(rows, t);
+        grouped_ = g;
+        session_toggled_ = toggled;
+        bool in = false;
+        for (const Row& x : rows) {
+            if (x.kind == Row::Kind::project) in = x.key == r.key;
+            else if (in && x.kind == Row::Kind::pane) top.push_back({x.name + "  " + x.tab, {x.memory, x.cpu}});
+        }
+    }
+    std::stable_sort(top.begin(), top.end(), [](const auto& a, const auto& b) { return a.second.first > b.second.first; });
+    for (size_t i = 0; i < top.size() && i < 4; ++i)
+        kv(top[i].first.c_str(), format_bytes(top[i].second.first) + "  \xC2\xB7  " + format_cpu(top[i].second.second));
+    auto btns = row("actions", 6);
+    btns->style().margin.t = 8;
+    if (r.kind == Row::Kind::pane) {
+        btns->add(std::make_unique<Button>(std::string(tr("Go to Pane")), [this, k = r.pane] { go_to_pane(k); }, Button::Kind::secondary,
+                                           "go_to_pane"));
+        btns->add(std::make_unique<Button>(std::string(tr("Processes")), [this, k = r.pane] { show_in_processes(k); },
+                                           Button::Kind::secondary, "show_processes"));
+        if (r.killable)
+            btns->add(std::make_unique<Button>(std::string(tr("Kill Session")), [this, k = r.pane] { confirm_kill_session(k); },
+                                               Button::Kind::danger, "kill_session"));
+    }
+    detail_->add(std::move(btns));
+}
+
+void ResourcePanel::go_to_pane(PaneKey k) {
+    auto hook = hooks_.go_to_pane;
+    IWorkspaceView& view = view_;
+    Window* w = window();
+    if (w) w->close_transient();   // destroys this panel
+    if (hook) {
+        hook(k);
+        return;
+    }
+    const WorkspaceSnapshot& s = view.snapshot();
+    for (const ProjectItem& p : s.projects)
+        for (const TabItem& t : p.tabs)
+            if (std::find(t.panes.begin(), t.panes.end(), k) != t.panes.end()) {
+                view.select_tab(t.id);
+                view.focus_pane(k);
+                return;
+            }
+}
+
+void ResourcePanel::show_in_processes(PaneKey k) {
+    set_page(Page::processes);
+    // The pane's own row, or the row of its tab when the pane is the only one there.
+    for (const Row& r : rows_)
+        if (r.pane == k && (r.kind == Row::Kind::pane || r.kind == Row::Kind::tab)) {
+            select(r.key);
+            return;
+        }
+}
+
+void ResourcePanel::confirm_kill_session(PaneKey k) {
+    if (!window()) return;
+    static const ResourceTrees kEmpty;
+    const ResourceTrees& trees = hooks_.trees ? hooks_.trees() : kEmpty;
+    auto it = trees.find(k);
+    if (it == trees.end()) return;
+    // Each root with every process below it, flat (what kill-tree takes).
+    std::vector<ProcItem> targets;
+    size_t count = 0;
+    for (const ProcItem& root : it->second.roots) {
+        if (!root.killable || root.pid == 0) continue;
+        std::vector<ProcItem> flat;
+        flatten(root, flat);
+        ProcItem t = flat.front();
+        t.children.assign(flat.begin() + 1, flat.end());
+        count += flat.size();
+        targets.push_back(std::move(t));
+    }
+    if (targets.empty()) return;
+    const PaneItem* pi = view_.snapshot().pane(k);
+    const std::string name = pi ? pane_name(*pi) : std::string(tr("session"));
+    DialogSpec d;
+    d.title = std::string(tr("Kill the session \xE2\x80\x9C")) + name + "\xE2\x80\x9D?";
+    d.message = process_count(count) + " " + std::string(tr("end")) + ". " +
+                std::string(tr("Unsaved work in them is lost; the pane stays."));
+    d.buttons.push_back({std::string(tr("Cancel")), {}, Button::Kind::secondary, false, true});
+    d.buttons.push_back({std::string(tr("Kill Session")),
+                         // The panel may be gone when the dialog answers: keep the hook, not `this`.
+                         [kill = hooks_.kill, targets] {
+                             if (!kill) return;
+                             for (const ProcItem& t : targets) kill(t, true);
+                         },
+                         Button::Kind::danger, true, false});
+    show_dialog(*window(), std::move(d));
+}
+
 const ResourcePanel::Row* ResourcePanel::selected_row() const {
     for (const Row& r : rows_) {
         if (r.key == selected_) return &r;
@@ -996,13 +1354,32 @@ void ResourcePanel::select(uint64_t key) {
 
 void ResourcePanel::tick() {
     refresh();
-    for (const Row& r : rows_) {
-        auto& m = mem_hist_[r.key];
-        auto& c = cpu_hist_[r.key];
-        m.push_back(static_cast<float>(r.memory));
-        c.push_back(r.cpu);
+    std::set<uint64_t> seen;
+    auto record = [&](uint64_t key, uint64_t memory, float cpu) {
+        if (!seen.insert(key).second) return;
+        auto& m = mem_hist_[key];
+        auto& c = cpu_hist_[key];
+        m.push_back(static_cast<float>(memory));
+        c.push_back(cpu);
         if (m.size() > kHistory) m.erase(m.begin());
         if (c.size() > kHistory) c.erase(c.begin());
+    };
+    for (const Row& r : rows_) record(r.key, r.memory, r.cpu);
+    // Every session keeps its charts whichever page shows (the pages share the pane's key).
+    if (hooks_.trees)
+        for (const auto& [pane, st] : hooks_.trees()) record(kind_key(Row::Kind::pane, pane), st.memory, st.cpu);
+    // A row not seen for a whole chart's span (an ended process, a closed pane; not a row folded
+    // for a moment) drops its charts, so a long-open popover over a busy build does not grow.
+    ++ticks_;
+    for (uint64_t k : seen) last_seen_[k] = ticks_;
+    for (auto it = last_seen_.begin(); it != last_seen_.end();) {
+        if (ticks_ - it->second <= kHistory) {
+            ++it;
+            continue;
+        }
+        mem_hist_.erase(it->first);
+        cpu_hist_.erase(it->first);
+        it = last_seen_.erase(it);
     }
     update_detail();
 }
@@ -1034,6 +1411,10 @@ void ResourcePanel::update_detail() {
         case Row::Kind::pane: sub = std::string(tr("Pane")); break;
         case Row::Kind::process: sub = std::string(tr("Process ")) + std::to_string(r->proc.pid) + (r->proc.role.empty() ? "" : " \xC2\xB7 " + r->proc.role); break;
     }
+    // Sessions page: "project › tab" under a session, the counts under a project.
+    if (r->session_page && r->kind == Row::Kind::pane) sub = r->where;
+    if (r->session_page && r->kind == Row::Kind::project)
+        sub = std::string(tr("Project")) + " \xC2\xB7 " + r->detail + " \xC2\xB7 " + process_count(r->processes);
     detail_->emplace<Label>(sub, TextStyle::small, Tone::muted, "kind");
 
     auto chart = [&](const char* label, const std::string& value, const std::vector<float>& hist, Tone tone, std::optional<float> max) {
@@ -1058,6 +1439,10 @@ void ResourcePanel::update_detail() {
     chart("Memory", r->valid ? format_bytes(r->memory) : std::string("\xE2\x80\x94"), mh == mem_hist_.end() ? kNone : mh->second, Tone::accent,
           std::nullopt);
     chart("CPU", r->valid ? format_cpu(r->cpu) : std::string("\xE2\x80\x94"), ch == cpu_hist_.end() ? kNone : ch->second, Tone::success, 100.0f);
+    if (r->session_page && r->kind != Row::Kind::process) {
+        session_detail(*r);
+        return;
+    }
 
     auto kv = [&](const char* key, const std::string& value) {
         if (value.empty()) return;

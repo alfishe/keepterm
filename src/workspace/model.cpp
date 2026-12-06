@@ -2,6 +2,7 @@
 
 #include <array>
 
+#include "base/palette.h"
 #include "workspace/error.h"
 
 namespace kt::ws {
@@ -14,15 +15,17 @@ std::optional<E> lookup(const std::array<std::string_view, N>& names, std::strin
     return std::nullopt;
 }
 
-constexpr std::array<std::string_view, 10> kColors = {"none", "red",    "orange", "yellow", "green",
-                                                      "teal", "blue",   "purple", "pink",   "gray"};
 constexpr std::array<std::string_view, 5> kAttention = {"idle", "running", "done", "failed", "bell"};
 constexpr std::array<std::string_view, 5> kCwd = {"integration", "os_query", "process_peb", "prompt_parse",
                                                   "last_known"};
 }  // namespace
 
-std::string_view to_string(ColorTag c) { return kColors[static_cast<std::size_t>(c)]; }
-std::optional<ColorTag> color_from_string(std::string_view s) { return lookup<ColorTag>(kColors, s); }
+std::string to_string(ColorTag c) { return c.none() ? std::string("none") : palette::key(c.index); }
+std::optional<ColorTag> color_from_string(std::string_view s) {
+    if (s.empty() || s == "none") return ColorTag::None;
+    if (const auto i = palette::from_key(s)) return ColorTag::of(*i);
+    return std::nullopt;
+}
 
 std::string_view to_string(Attention a) { return kAttention[static_cast<std::size_t>(a)]; }
 std::optional<Attention> attention_from_string(std::string_view s) { return lookup<Attention>(kAttention, s); }

@@ -28,6 +28,7 @@ public:
     Status move_tab_to_project(std::string_view project_id) override { return inner_ ? inner_->move_tab_to_project(project_id) : no("move tab to project"); }
     Status separate_all_panes() override { return inner_ ? inner_->separate_all_panes() : no("separate all panes"); }
     Status set_tab_pinned(bool pinned) override { return inner_ ? inner_->set_tab_pinned(pinned) : no("set tab pinned"); }
+    Status begin_color(ColorScope s) override { return inner_ ? inner_->begin_color(s) : no("begin color"); }
     Status close_pane(bool force) override { return inner_ ? inner_->close_pane(force) : no("close pane"); }
     Status split_pane(SplitDir d) override { return inner_ ? inner_->split_pane(d) : no("split pane"); }
     Status separate_pane() override { return inner_ ? inner_->separate_pane() : no("separate pane"); }

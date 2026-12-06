@@ -88,6 +88,7 @@ public:
     WsResult<void> close_tab(TabId, bool force);
     WsResult<void> rename_tab(TabId, std::optional<std::string> title);
     WsResult<void> set_tab_pinned(TabId, bool pinned);
+    WsResult<void> set_tab_color(TabId, ColorTag);             // none = the project's
     WsResult<void> move_tab(TabId, std::size_t to);                  // reorder inside its project
     // Sessions stay untouched. `activate_in`: a drag into a window that shows `to`.
     WsResult<void> move_tab_to_project(TabId, ProjectId to, std::optional<std::size_t> at = {},
@@ -141,6 +142,7 @@ public:
     bool set_pane_agent_waiting(PaneId, bool waiting, bool seen);
     WsResult<void> set_pane_private(PaneId, bool);            // the binder forwards it to the host
     WsResult<void> set_pane_read_only(PaneId, bool);          // the GUI refuses input to the pane
+    WsResult<void> set_pane_color(PaneId, ColorTag);          // none = the tab's
     WsResult<void> set_pane_shell(PaneId, std::optional<ShellSpec>);   // takes effect at the next spawn
     void set_agent_resume(PaneId, std::optional<agents::AgentResume>);
     void clear_agent_resume_pending(PaneId);
@@ -179,6 +181,10 @@ public:
     std::optional<PaneLocation> locate(PaneId) const;
     std::optional<PaneLocation> locate(const session::SessionId&) const;
     std::optional<PaneLocation> locate_tab(TabId) const;
+    // The color a tab or a pane shows: its own, else its tab's, else its project's; none when
+    // none of them has one or the id is unknown.
+    ColorTag effective_color(TabId) const;
+    ColorTag effective_color(PaneId) const;
     // Display name: the project name, "Scratch" or "Quick Terminal".
     std::string display_name(ProjectId) const;
     std::vector<session::SessionId> claimed_sessions() const;  // orphan detection

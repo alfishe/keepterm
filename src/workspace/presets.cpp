@@ -42,6 +42,7 @@ Value pane_to_json(const PresetPane& p) {
     if (p.shell) v.set("shell", shell_to_json(*p.shell));
     if (p.run) v.set("run", str(*p.run));
     if (p.agent) v.set("agent", agent_to_json(*p.agent));
+    if (!p.color.none()) v.set("color", str(to_string(p.color)));
     return v;
 }
 
@@ -109,6 +110,7 @@ Expected<PresetPane, WsError> pane_from(const Value& v) {
     p.shell = std::move(*sh);
     if (const std::string* r = get_str(v, "run"); r && !r->empty()) p.run = *r;
     p.agent = agent_from(v.get("agent"));
+    if (const std::string* c = get_str(v, "color")) p.color = color_from_string(*c).value_or(ColorTag::None);
     return p;
 }
 
@@ -163,6 +165,7 @@ PresetPane pane_of(const Pane& p, bool include_agents, const LiveCwd& live) {
         if (!c.empty()) out.cwd = std::move(c);
     }
     out.shell = p.shell;
+    out.color = p.color;
     if (include_agents) out.agent = p.agent_resume;
     return out;
 }
@@ -170,6 +173,7 @@ PresetPane pane_of(const Pane& p, bool include_agents, const LiveCwd& live) {
 PresetTab tab_of(const Workspace& ws, const Tab& t, bool include_agents, const LiveCwd& live) {
     PresetTab out;
     out.title = t.title_override;
+    out.color = t.color;
     // The tree through its JSON form (the split tree has no public node walk).
     const Value tree = t.tree.to_json([&](PaneId id) {
         const Pane* p = ws.pane(id);
@@ -226,6 +230,7 @@ struct Builder {
 
     void finish_pane(PaneId id, const PresetPane& p) {
         ++res.panes;
+        if (!p.color.none()) (void)ws.set_pane_color(id, p.color);
         if (how.include_agents && p.agent) {
             ws.set_agent_resume(id, p.agent);
             ++res.agents;
@@ -262,6 +267,7 @@ struct Builder {
         std::vector<PaneId> order;
         if (auto r = build(t.layout, tb->focused, order, 0); !r) return Unexpected<WsError>(r.error());
         if (t.title && !t.title->empty()) (void)ws.rename_tab(*id, t.title);
+        if (!t.color.none()) (void)ws.set_tab_color(*id, t.color);
         if (t.focused < order.size()) (void)ws.focus_pane(order[t.focused]);
         ++res.tabs;
         return id;
@@ -323,7 +329,7 @@ std::string free_name(const Workspace& ws, const std::string& name) {
 // ------------------------------------------------------------------------------ PresetPane / Node
 
 bool PresetPane::operator==(const PresetPane& o) const {
-    return cwd == o.cwd && shell == o.shell && run == o.run && agent == o.agent;
+    return cwd == o.cwd && shell == o.shell && run == o.run && agent == o.agent && color == o.color;
 }
 
 PresetNode::PresetNode(const PresetNode& o) : pane(o.pane), axis(o.axis), ratio(o.ratio) {
@@ -409,13 +415,14 @@ json::Value project_to_json(const PresetProject& p) {
     v.set("name", str(p.name));
     if (p.scratch) v.set("scratch", Value::boolean(true));
     else v.set("path", str(p.path));
-    if (p.color != ColorTag::None) v.set("color", str(to_string(p.color)));
+    if (!p.color.none()) v.set("color", str(to_string(p.color)));
     if (p.shell) v.set("shell", shell_to_json(*p.shell));
     v.set("active", Value::integer(static_cast<std::int64_t>(p.active)));
     Value tabs = Value::array();
     for (const PresetTab& t : p.tabs) {
         Value tv = Value::object();
         if (t.title) tv.set("title", str(*t.title));
+        if (!t.color.none()) tv.set("color", str(to_string(t.color)));
         tv.set("focused", Value::integer(static_cast<std::int64_t>(t.focused)));
         tv.set("layout", node_to_json(t.layout));
         tabs.push(std::move(tv));
@@ -450,6 +457,7 @@ WsResult<PresetProject> project_from_json(const Value& v) {
             if (!tv.is_object()) return Unexpected<WsError>(bad("a tab is not an object"));
             PresetTab t;
             if (const std::string* title = get_str(tv, "title"); title && !title->empty()) t.title = *title;
+            if (const std::string* c = get_str(tv, "color")) t.color = color_from_string(*c).value_or(ColorTag::None);
             const Value* layout = tv.get("layout");
             if (layout) {
                 auto n = node_from(*layout, 0);
@@ -542,7 +550,7 @@ WsResult<PresetLoadResult> apply_preset(Workspace& ws, const Preset& preset, con
         auto id = ws.add_project(replace ? p.name : free_name(ws, p.name), p.path);
         if (!id) return Unexpected<WsError>(id.error());
         res.projects.push_back(*id);
-        if (p.color != ColorTag::None) (void)ws.set_project_color(*id, p.color);
+        if (!p.color.none()) (void)ws.set_project_color(*id, p.color);
         if (p.shell) (void)ws.set_project_shell(*id, p.shell);
         // add_project opened a default tab: the preset's tabs replace it. Its session never
         // started, so it is dropped without a kill.

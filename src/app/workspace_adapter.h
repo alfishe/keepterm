@@ -56,7 +56,7 @@ public:
     void set_expanded(ui::ProjectKey, bool) override;
     void new_project() override;
     void rename_project(ui::ProjectKey, std::string name) override;
-    void set_project_color(ui::ProjectKey, ui::ProjectColor) override;
+    void set_project_color(ui::ProjectKey, ui::TagColor) override;
     void move_project(ui::ProjectKey, size_t to) override;
     void remove_project(ui::ProjectKey) override;
 
@@ -65,12 +65,14 @@ public:
     void close_tab(ui::TabKey) override;
     void rename_tab(ui::TabKey, std::string title) override;
     void move_tab(ui::TabKey, ui::ProjectKey to_project, size_t to) override;
+    void set_tab_color(ui::TabKey, ui::TagColor) override;
 
     void split(ui::PaneKey, ui::SplitDir) override;
     void dock_pane(ui::PaneKey, ui::PaneKey target, ui::SplitDir side) override;
     void close_pane(ui::PaneKey) override;
     void focus_pane(ui::PaneKey) override;
     void toggle_zoom(ui::PaneKey) override;
+    void set_pane_color(ui::PaneKey, ui::TagColor) override;
     void layout(ui::TabKey, ui::Rect area, float divider, std::vector<ui::PaneRect>& panes,
                 std::vector<ui::DividerRect>& dividers) const override;
     void set_divider_ratio(ui::TabKey, uint64_t ref, float ratio) override;

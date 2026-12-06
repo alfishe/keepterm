@@ -4,6 +4,7 @@
 #include <cassert>
 #include <set>
 
+#include "base/palette.h"
 #include "workspace/paths.h"
 #include "workspace/state.h"
 
@@ -275,6 +276,23 @@ std::optional<PaneLocation> Workspace::locate_tab(TabId t) const {
     ProjectWorkspace* owner = nullptr;
     if (!const_cast<Workspace*>(this)->tab_mut(t, &owner)) return std::nullopt;
     return PaneLocation{owner->project, t};
+}
+
+ColorTag Workspace::effective_color(TabId id) const {
+    ProjectWorkspace* owner = nullptr;
+    const Tab* t = const_cast<Workspace*>(this)->tab_mut(id, &owner);
+    if (!t) return ColorTag::None;
+    if (!t->color.none()) return t->color;
+    const Project* pr = project(owner->project);
+    return pr ? pr->color : ColorTag::None;
+}
+
+ColorTag Workspace::effective_color(PaneId id) const {
+    const Pane* p = pane(id);
+    if (!p) return ColorTag::None;
+    if (!p->color.none()) return p->color;
+    const auto at = locate(id);
+    return at ? effective_color(at->tab) : ColorTag::None;
 }
 
 std::string Workspace::display_name(ProjectId p) const {
@@ -574,6 +592,8 @@ WsResult<void> Workspace::rename_project(ProjectId id, std::string name) {
 
 WsResult<void> Workspace::set_project_color(ProjectId id, ColorTag color) {
     check_thread();
+    if (!color.none() && !palette::valid(color.index)) return ws_error(WsErrc::InvalidArgument, "no such color");
+    if (color.none()) color = ColorTag::None;   // one form of "none" (any negative index)
     if (is_fixed_workspace(id)) return ws_error(WsErrc::ScratchImmutable, "this workspace has no color");
     Project* p = project_mut(id);
     if (!p) return ws_error(WsErrc::NotFound, "no such project");
@@ -770,6 +790,21 @@ WsResult<void> Workspace::set_tab_pinned(TabId id, bool pinned) {
     t->pinned = pinned;
     ++t->rev;
     emit(Change{ChangeKind::TabChanged, w->project, id, {}, {}, field::kPinned, true, {}});
+    return {};
+}
+
+WsResult<void> Workspace::set_tab_color(TabId id, ColorTag color) {
+    check_thread();
+    if (!color.none() && !palette::valid(color.index)) return ws_error(WsErrc::InvalidArgument, "no such color");
+    if (color.none()) color = ColorTag::None;   // one form of "none" (any negative index)
+    ProjectWorkspace* w = nullptr;
+    Tab* t = tab_mut(id, &w);
+    if (!t) return ws_error(WsErrc::NotFound, "no such tab");
+    if (t->color == color) return {};
+    Transaction tx(this);
+    t->color = color;
+    ++t->rev;
+    emit(Change{ChangeKind::TabChanged, w->project, id, {}, {}, field::kTabColor, true, {}});
     return {};
 }
 
@@ -1318,6 +1353,19 @@ WsResult<void> Workspace::set_pane_read_only(PaneId id, bool on) {
     Transaction tx(this);
     p->read_only = on;
     pane_changed(*p, field::kReadOnly, true);
+    return {};
+}
+
+WsResult<void> Workspace::set_pane_color(PaneId id, ColorTag color) {
+    check_thread();
+    if (!color.none() && !palette::valid(color.index)) return ws_error(WsErrc::InvalidArgument, "no such color");
+    if (color.none()) color = ColorTag::None;   // one form of "none" (any negative index)
+    Pane* p = pane_mut(id);
+    if (!p) return ws_error(WsErrc::NotFound, "no such pane");
+    if (p->color == color) return {};
+    Transaction tx(this);
+    p->color = color;
+    pane_changed(*p, field::kPaneColor, true);
     return {};
 }
 

@@ -279,6 +279,13 @@ void add_tabs(CommandRegistry& r) {
         r.add(std::move(c));
     }
     {
+        Command c = make("tab.choose_color", "Color Tab\xE2\x80\xA6", "Mark the tab with a color (else it shows its project's)",
+                         Category::Tabs, kWin,
+                         h([](ICommandTarget& t, CommandContext&) { return t.begin_color(ColorScope::Tab); }));
+        c.availability = need_window;
+        r.add(std::move(c));
+    }
+    {
         Command c = make("tab.pin", "Pin Tab", "Keep the tab at the front of the project", Category::Tabs, kWin,
                          h([](ICommandTarget& t, CommandContext&) { return t.set_tab_pinned(true); }));
         c.availability = all_of(need_window, [](const CommandContext& ctx) {
@@ -398,6 +405,13 @@ void add_panes(CommandRegistry& r) {
         r.add(std::move(c));
     }
     {
+        Command c = make("pane.choose_color", "Color Pane\xE2\x80\xA6", "Mark the pane with a color of its own",
+                         Category::Panes, kWin,
+                         h([](ICommandTarget& t, CommandContext&) { return t.begin_color(ColorScope::Pane); }));
+        c.availability = need_terminal;
+        r.add(std::move(c));
+    }
+    {
         Command c = make("pane.read_only", "Read-Only Mode", "Ignore typing in this pane until turned off",
                          Category::Panes, kWin, h([](ICommandTarget& t, CommandContext&) {
                              return t.set_pane_read_only(!t.state().pane_read_only);
@@ -511,6 +525,13 @@ void add_projects(CommandRegistry& r) {
     {
         Command c = make("project.rename", "Rename Current Project", "Change the project's name", Category::Projects,
                          kWin, h([](ICommandTarget& t, CommandContext&) { return t.begin_rename_project(); }));
+        c.availability = need_project;
+        r.add(std::move(c));
+    }
+    {
+        Command c = make("project.choose_color", "Color Project\xE2\x80\xA6", "Mark the project and its tabs with a color",
+                         Category::Projects, kWin,
+                         h([](ICommandTarget& t, CommandContext&) { return t.begin_color(ColorScope::Project); }));
         c.availability = need_project;
         r.add(std::move(c));
     }

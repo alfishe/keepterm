@@ -38,12 +38,10 @@ const std::array<std::pair<Sort, const char*>, 5> kSorts = {{{Sort::last_used, "
 
 std::string tr_s(std::string_view s) { return std::string(tr(s)); }
 
-std::optional<ProjectColor> project_color(const std::string& name) {
-    static constexpr std::array<const char*, 10> kNames = {"none", "red",  "orange", "yellow", "green",
-                                                           "teal", "blue", "purple", "pink",   "gray"};
-    for (size_t i = 1; i < kNames.size(); ++i) {
-        if (name == kNames[i]) return static_cast<ProjectColor>(i);
-    }
+// A history entry's project color (a palette key, as the workspace writes it); none for "none",
+// an empty or an unknown key.
+std::optional<TagColor> project_color(const std::string& name) {
+    if (const auto i = palette::from_key(name)) return TagColor::of(*i);
     return std::nullopt;
 }
 
@@ -182,7 +180,7 @@ private:
 // A filter value: a check mark, the label, the count on the right. A click toggles it.
 class FacetRow final : public Widget {
 public:
-    FacetRow(std::string id, std::string text, size_t count, bool on, std::optional<ProjectColor> swatch, std::function<void()> toggle)
+    FacetRow(std::string id, std::string text, size_t count, bool on, std::optional<TagColor> swatch, std::function<void()> toggle)
         : Widget(std::move(id)), text_(std::move(text)), count_(count), on_(on), swatch_(swatch), toggle_(std::move(toggle)) {
         style().height = 24.0f;
     }
@@ -230,7 +228,7 @@ private:
     std::string text_;
     size_t count_;
     bool on_;
-    std::optional<ProjectColor> swatch_;
+    std::optional<TagColor> swatch_;
     std::function<void()> toggle_;
 };
 
@@ -684,7 +682,7 @@ void HistoryController::build_filters() {
         auto sec = column(id, 0);
         sec->add(heading(title));
         for (const auto& v : vals) {
-            std::optional<ProjectColor> sw;
+            std::optional<TagColor> sw;
             if (colors) {
                 for (const auto& it : items_)
                     if (it.e.project_name() == v.key && !v.key.empty()) {
