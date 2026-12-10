@@ -8,6 +8,7 @@
 #pragma once
 
 #include <atomic>
+#include <chrono>
 #include <functional>
 #include <memory>
 #include <mutex>
@@ -130,6 +131,8 @@ public:
     const std::string& find_error() const { return find_error_; }
     // Why the matches are not all of them ("" when they are): a limit of the search.
     const std::string& find_partial() const { return find_partial_; }
+    // The wall-clock budget of a regular expression search (tests on slow builds widen it).
+    void set_regex_budget(std::chrono::milliseconds b) { regex_limits_.budget = b; }
     void find_step(int delta);
     void end_find();
     std::optional<size_t> find_current() const { return cur_match_; }
@@ -253,6 +256,7 @@ private:
     std::optional<size_t> cur_match_;
     std::string find_query_;   // what matches_ are of
     bool find_regex_ = false;
+    view::RegexLimits regex_limits_;
     std::string find_error_, find_partial_;
     std::vector<view::Match> search(const std::string& query);   // term_mu_ held; sets find_error_
     // A resize rewrapped the lines: the matches' cells moved. Finds them again, the current one

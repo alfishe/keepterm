@@ -32,8 +32,7 @@ namespace {
 using namespace kt::pty::agent;
 using win::Handle;
 
-constexpr int16_t kMainBufferRows = 3000;
-constexpr int kRecycleMargin = 300;
+constexpr int16_t kMainBufferRows = 9001;   // the Windows 10 console default
 constexpr std::size_t kMaxPendingRecords = 4096;
 constexpr std::size_t kRecordsPerWrite = 512;
 constexpr ULONGLONG kEscTimeoutMs = 50;
@@ -102,6 +101,17 @@ public:
         return true;
     }
 
+    bool write(int16_t row, int16_t left, std::span<const ConCell> cells) override {
+        std::vector<CHAR_INFO> b(cells.size());
+        for (std::size_t k = 0; k < cells.size(); ++k) {
+            b[k].Char.UnicodeChar = static_cast<WCHAR>(cells[k].ch);
+            b[k].Attributes = cells[k].attr;
+        }
+        const auto n = static_cast<SHORT>(cells.size());
+        SMALL_RECT r{left, row, static_cast<SHORT>(left + n - 1), row};
+        return out_ && ::WriteConsoleOutputW(out_.get(), b.data(), COORD{n, 1}, COORD{0, 0}, &r) != FALSE;
+    }
+
     std::u16string title() override {
         wchar_t t[1024];
         const DWORD n = ::GetConsoleTitleW(t, static_cast<DWORD>(std::size(t)));
@@ -131,7 +141,6 @@ private:
     void resize_buffer(HANDLE h, int cols, int rows, bool tall);
     void fit_font(int cols, int rows);
     void tick(bool force_full);
-    void maybe_recycle(bool changed);
     void inject(const std::vector<InputEvent>& events);
     void write_pending_input();
     void check_foreground();
@@ -344,7 +353,7 @@ bool Agent::spawn_child(const Frame& spawn) {
     host_.reset(::OpenProcess(SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION, FALSE, host_pid));
     if (host_ && win::creation_time(host_.get()) != host_time) host_.reset();
 
-    // Grid size, a clean 3,000-line main buffer, the cursor at the top.
+    // Grid size, a clean 9,001-line main buffer, the cursor at the top.
     resize_buffer(conout_main_, cols, rows, true);
     fit_font(cols, rows);
     resize_buffer(conout_main_, cols, rows, true);
@@ -561,32 +570,6 @@ DWORD Agent::timeout_ms() const {
     return t <= 0 ? 0 : static_cast<DWORD>(t + 0.5);
 }
 
-void Agent::maybe_recycle(bool changed) {
-    if (changed || scraper_.alternate()) return;
-    CONSOLE_SCREEN_BUFFER_INFO i;
-    if (!con_.handle() || !::GetConsoleScreenBufferInfo(con_.handle(), &i)) return;
-    if (i.srWindow.Bottom < i.dwSize.Y - kRecycleMargin || i.srWindow.Top == 0) return;
-    // Move the window rows to the top of the buffer before conhost starts shifting content
-    //. The host already shows these rows, so nothing is emitted.
-    const SHORT top = i.srWindow.Top, h = static_cast<SHORT>(i.srWindow.Bottom - i.srWindow.Top + 1);
-    SMALL_RECT src{0, top, static_cast<SHORT>(i.dwSize.X - 1), static_cast<SHORT>(i.dwSize.Y - 1)};
-    CHAR_INFO fill{};
-    fill.Char.UnicodeChar = L' ';
-    fill.Attributes = 0x07;
-    if (!::ScrollConsoleScreenBufferW(con_.handle(), &src, nullptr, COORD{0, 0}, &fill)) return;
-    SMALL_RECT win{0, 0, static_cast<SHORT>(i.dwSize.X - 1), static_cast<SHORT>(h - 1)};
-    ::SetConsoleWindowInfo(con_.handle(), TRUE, &win);
-    const COORD cur{i.dwCursorPosition.X, static_cast<SHORT>(std::max(0, i.dwCursorPosition.Y - top))};
-    ::SetConsoleCursorPosition(con_.handle(), cur);
-    scraper_.rebase(0);
-    CONSOLE_SCREEN_BUFFER_INFO j;
-    // A program wrote during the move: its text may sit in the wrong rows. Repaint.
-    if (!::GetConsoleScreenBufferInfo(con_.handle(), &j) || j.dwCursorPosition.X != cur.X ||
-        j.dwCursorPosition.Y != cur.Y || j.srWindow.Top != 0) {
-        scraper_.resync();
-    }
-}
-
 void Agent::tick(bool force_full) {
     con_.refresh();
     bool full = force_full || g_dirty || state_ == State::Burst || state_ == State::Active;
@@ -603,7 +586,6 @@ void Agent::tick(bool force_full) {
             send(MsgType::Output, vt);
         }
     }
-    maybe_recycle(changed);
     const double now = now_ms();
     if (changed) last_change_ = now;
     switch (state_) {

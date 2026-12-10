@@ -501,7 +501,7 @@ std::vector<view::Match> PaneSession::search(const std::string& query) {
         if (m.size() >= kLimit) find_partial_ = "the first matches only";
         return m;
     }
-    auto r = view::find_all_regex(view::TerminalLines(*term_), query, kLimit);
+    auto r = view::find_all_regex(view::TerminalLines(*term_), query, kLimit, regex_limits_);
     if (!r) {
         find_error_ = r.error().what;
         return {};
