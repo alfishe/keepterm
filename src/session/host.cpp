@@ -188,6 +188,7 @@ struct Client {
     std::condition_variable qcv;
     std::deque<std::vector<std::byte>> q;
     std::size_t qbytes = 0;
+    std::size_t sending = 0;   // under qmu: the frame the writer took from q and is sending
     bool closed = false;
 };
 
@@ -216,12 +217,23 @@ private:
     void accept_loop(ipc::Listener* l);
     void client_reader(std::shared_ptr<Client> c);
     void client_writer(std::shared_ptr<Client> c);
+    // Bytes queued for the clients or being sent to them (a slow client's resync snapshot).
+    std::size_t client_bytes_pending();
     void ticker();
+    // Pushes the session's programs out of memory (os::reclaim_memory) on a thread of its own,
+    // after compressing the scrollback and trimming the host's heap; one at a time. Silent.
+    void reclaim_session_memory(const char* why) noexcept;
     void integration_loop();
     void on_shutdown(bool final, bool end_tree);
     void make_keeper();
     void agents_loop();
     void capture_agent();
+    // agents.hibernate: ends the recorded agent when it waits idle at its prompt and runs no
+    // shell; `why` for the log. False when it does not qualify now (the reason is logged once
+    // per `quiet` spell).
+    bool hibernate_agent(const char* why, bool& said);
+    // Starts the sleeping agent again with its session, then gives it the input held meanwhile.
+    void wake_agent();
     // Under mu_: ends the run of `before` and starts one for `after` in record_.agent_runs.
     void log_agent_run(const std::optional<agents::AgentResume>& before, const std::optional<agents::AgentResume>& after,
                        uint64_t now);
@@ -309,7 +321,30 @@ private:
     std::optional<agents::AgentResume> restore_agent_;   // set in setup(), taken by agents_loop
     std::string agent_forgotten_;              // under mu_: the session "Forget agent session" dropped
     std::atomic<bool> resume_now_{false};      // SET_OPTION agent.resume_now, taken by agents_loop
+    // agents.hibernate. asleep_ (under mu_) is the agent the host ended for being idle; while
+    // sleeping_ the clients' input is held in held_ (under hold_mu_), and the first of it wakes
+    // the agent: after its resume the held input goes to it. SET_OPTION agent.hibernate_now ends
+    // a qualifying agent at once (tests, the command palette).
+    std::optional<agents::AgentResume> asleep_;
+    // Under mu_: the agent of asleep_ is gone and the hibernation counted and logged. Clients see
+    // it asleep only from then on, not while it is still being ended.
+    bool asleep_shown_ = false;
+    std::atomic<bool> sleeping_{false};
+    std::atomic<bool> wake_now_{false};
+    std::atomic<bool> hibernate_now_{false};
+    std::atomic<uint32_t> hibernations_{0};
+    std::mutex hold_mu_;
+    std::string held_;
+    static constexpr std::size_t kMaxHeld = 64u << 10;
     std::atomic<uint64_t> last_input_ns_{0};
+    // session.reclaim_after (live): how long without input or output until the session's
+    // programs are pushed out of memory; 0 = never. SET_OPTION memory.reclaim_now asks at once.
+    std::atomic<int64_t> reclaim_after_ms_{15 * 60 * 1000};
+    std::atomic<bool> reclaim_now_{false};
+    std::shared_ptr<std::atomic<bool>> reclaiming_ = std::make_shared<std::atomic<bool>>(false);
+    std::atomic<uint32_t> reclaims_{0};   // started, for PROCESS_INFO
+    std::atomic<uint32_t> heap_trims_{0};   // quiet-time release_free_memory calls, for PROCESS_INFO
+    std::atomic<bool> last_reclaim_asked_{false};
     std::unique_ptr<config::ConfigService> cfg_svc_;
     std::vector<config::Subscription> cfg_subs_;
     std::mutex agents_mu_;
@@ -1077,6 +1112,12 @@ proto::ProcessInfo Host::process_info_locked(const Result<pty::Pid>& fg) {
     pi.backend = record_.backend;
     pi.shell_kind = std::string(pty::to_string(pty::classify_shell(record_.shell).kind));
     pi.last_input_ns = last_input_ns_;
+    pi.reclaims = reclaims_.load();
+    pi.heap_trims = heap_trims_.load();
+    if (pi.reclaims) pi.last_reclaim = last_reclaim_asked_ ? "asked" : "idle";
+    if (sleeping_ && asleep_ && asleep_shown_) pi.asleep = asleep_->agent;
+    pi.hibernations = hibernations_.load();
+    pi.heap_in_use = os::heap_in_use();
     if (auto a = agent_record_from_json(record_.agent)) {
         pi.saved_agent = a->agent;
         pi.saved_agent_session = a->session_id;
@@ -1113,6 +1154,8 @@ proto::ProcessInfo Host::process_info_full() {
 
 void Host::capture_agent() {
     if (!keeper_) return;
+    // A sleeping agent keeps its record: the shell at the prompt is not the user's choice.
+    if (sleeping_) return;
     if (!keeper_->settings().restore) {
         std::lock_guard lk(mu_);
         if (!record_.agent.is_null()) {
@@ -1199,6 +1242,10 @@ void Host::agents_loop() {
         so.load = load_options(o_.config_file, o_.sets);
         if (auto svc = config::ConfigService::open(std::move(so))) {
             cfg_svc_ = std::move(*svc);
+            reclaim_after_ms_ = cfg_svc_->current().session_reclaim_after();
+            cfg_subs_.push_back(cfg_svc_->subscribe("session.reclaim_after", [this](const config::Config& c, const config::ConfigDelta&) {
+                reclaim_after_ms_ = c.session_reclaim_after();
+            }));
             cfg_subs_.push_back(cfg_svc_->subscribe("agents.", [this](const config::Config& c, const config::ConfigDelta&) {
                 keeper_->set_settings(agent_settings(c));
                 std::lock_guard lk(agents_mu_);
@@ -1225,6 +1272,12 @@ void Host::agents_loop() {
     auto last_sent = Clock::now() - 24h;
     uint32_t ctx_fg = UINT32_MAX;
     bool ctx_dirty = false;
+    // agents.hibernate: a spell without input or output; the next try while the agent does not
+    // qualify (it runs a shell, it is busy) comes 30 s later, and its reason is logged once.
+    uint64_t seen_output = 0, seen_input = last_input_ns_.load();
+    auto last_activity = Clock::now();
+    auto next_hibernate_try = Clock::now();
+    bool hibernate_said = false;
     while (!stopping_ && !ended_) {
         std::optional<AgentSettings> ctx_settings;
         {
@@ -1242,6 +1295,28 @@ void Host::agents_loop() {
             }
             // The restore steps of a respawn: wait for an idle shell, type the line, watch.
             if (rec) (void)keeper_->restore(*rec, o_.id.str());
+        }
+        if (wake_now_.exchange(false) && sleeping_) wake_agent();
+        {
+            const auto t = Clock::now();
+            uint64_t out = 0;
+            {
+                std::lock_guard lk(mu_);
+                out = output_total_;
+            }
+            if (const uint64_t in = last_input_ns_.load(); out != seen_output || in != seen_input) {
+                seen_output = out;
+                seen_input = in;
+                last_activity = t;
+                next_hibernate_try = t;
+                hibernate_said = false;
+            }
+            const AgentSettings s = keeper_->settings();
+            if (hibernate_now_.exchange(false)) {
+                if (!sleeping_) (void)hibernate_agent("asked", hibernate_said);
+            } else if (!sleeping_ && s.restore && s.hibernate && t - last_activity >= s.hibernate_after && t >= next_hibernate_try) {
+                if (!hibernate_agent("idle", hibernate_said)) next_hibernate_try = t + 30s;
+            }
         }
         if (ctx_settings) {
             context_->set_settings(*ctx_settings);
@@ -1280,6 +1355,100 @@ void Host::agents_loop() {
     }
 }
 
+bool Host::hibernate_agent(const char* why, bool& said) {
+    std::optional<agents::AgentResume> rec;
+    {
+        std::lock_guard lk(mu_);
+        rec = agent_record_from_json(record_.agent);
+    }
+    if (!rec || ended_) return false;
+    const std::string prefix = "agent hibernate: " + rec->agent + " " + rec->session_id + " in " + o_.id.str() + ": ";
+    auto not_now = [&](const std::string& reason) {
+        if (!said) log::info("agents", prefix + "not now: " + reason);
+        said = true;
+        return false;
+    };
+    if (!keeper_->settings().restores(rec->agent)) return not_now("restore is off for " + rec->agent);
+    const proto::ProcessInfo pi = process_info_full();
+    const auto agent = keeper_->idle_agent(pi, *rec);
+    if (!agent) return not_now("the agent is not waiting at its prompt");
+    std::vector<std::string> kids;
+    for (const auto& c : child_processes(agent->pid)) kids.push_back(c.image);
+    if (auto sh = AgentKeeper::blocking_child(kids)) return not_now("it runs " + *sh);
+    {
+        std::lock_guard lk(mu_);
+        asleep_ = rec;
+        asleep_shown_ = false;
+    }
+    {
+        std::lock_guard hl(hold_mu_);
+        held_.clear();
+    }
+    sleeping_ = true;   // from here the keys are held for the agent
+    const uint64_t start = os::process_start_time(agent->pid);
+    if (auto r = os::end_process(agent->pid, start, 10s); !r) {
+        sleeping_ = false;
+        {
+            std::lock_guard lk(mu_);
+            asleep_.reset();
+        }
+        std::string held;
+        {
+            std::lock_guard hl(hold_mu_);
+            held.swap(held_);
+        }
+        if (!held.empty()) push_input(std::as_bytes(std::span(held.data(), held.size())), true);
+        log::warn("agents", prefix + "could not end it: " + r.error().what);
+        said = true;
+        return false;
+    }
+    ++hibernations_;
+    log::info("agents", prefix + "ended (" + why + "); the first key starts it again");
+    {
+        std::lock_guard lk(mu_);
+        asleep_shown_ = true;
+    }
+    return true;
+}
+
+void Host::wake_agent() {
+    std::optional<agents::AgentResume> rec;
+    {
+        std::lock_guard lk(mu_);
+        rec = asleep_;
+    }
+    std::string outcome = "nothing asleep";
+    if (rec) outcome = keeper_->restore(*rec, o_.id.str());
+    const bool up = outcome == "ready" || outcome == "already running";
+    std::size_t dropped = 0;
+    {
+        // The held keys go first, then sleeping_ ends: a reader that saw it set waits here and
+        // sends its keys after them.
+        std::lock_guard hl(hold_mu_);
+        if (!held_.empty()) {
+            if (up) {
+                last_input_ns_ = static_cast<uint64_t>(
+                    std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now().time_since_epoch()).count());
+                push_input(std::as_bytes(std::span(held_.data(), held_.size())), true);
+            } else {
+                dropped = held_.size();   // typed for the agent: the shell must not run it
+            }
+            held_.clear();
+        }
+        sleeping_ = false;
+    }
+    {
+        std::lock_guard lk(mu_);
+        asleep_.reset();
+        asleep_shown_ = false;
+    }
+    if (dropped && rec) {
+        log::info("agents", "agent hibernate: " + rec->agent + " " + rec->session_id + " in " + o_.id.str() + ": " +
+                                std::to_string(dropped) + " bytes typed while it slept dropped (" + outcome + ")");
+    }
+    capture_agent();
+}
+
 void Host::client_writer(std::shared_ptr<Client> c) {
     for (;;) {
         std::vector<std::byte> f;
@@ -1290,8 +1459,15 @@ void Host::client_writer(std::shared_ptr<Client> c) {
             f = std::move(c->q.front());
             c->q.pop_front();
             c->qbytes -= f.size();
+            c->sending = f.size();
         }
-        if (!c->conn->send(f)) {
+        const bool sent = static_cast<bool>(c->conn->send(f));
+        f = {};
+        {
+            std::lock_guard ql(c->qmu);
+            c->sending = 0;
+        }
+        if (!sent) {
             c->conn->shutdown();
             break;
         }
@@ -1302,6 +1478,20 @@ void Host::client_writer(std::shared_ptr<Client> c) {
         c->q.clear();
     }
     --client_threads_;
+}
+
+std::size_t Host::client_bytes_pending() {
+    std::vector<std::shared_ptr<Client>> cs;
+    {
+        std::lock_guard lk(mu_);
+        cs = clients_;
+    }
+    std::size_t n = 0;
+    for (const auto& c : cs) {
+        std::lock_guard ql(c->qmu);
+        n += c->qbytes + c->sending;
+    }
+    return n;
 }
 
 void Host::client_reader(std::shared_ptr<Client> c) {
@@ -1374,6 +1564,23 @@ void Host::client_reader(std::shared_ptr<Client> c) {
                 proto::Input in;
                 if (!proto::decode(p, in)) break;
                 if (!c->attached) break;
+                if (sleeping_) {
+                    // The agent sleeps (or is waking): the keys are for it, not for the shell.
+                    bool held = false;
+                    {
+                        std::lock_guard hl(hold_mu_);
+                        if (sleeping_) {
+                            const std::size_t room = kMaxHeld - std::min(kMaxHeld, held_.size());
+                            held_.append(reinterpret_cast<const char*>(in.bytes.data()), std::min(room, in.bytes.size()));
+                            held = true;
+                        }
+                    }
+                    if (held) {
+                        wake_now_ = true;
+                        wake_agents();
+                        break;
+                    }
+                }
                 last_input_ns_ = static_cast<uint64_t>(
                     std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now().time_since_epoch()).count());
                 push_input(in.bytes, false);
@@ -1496,8 +1703,19 @@ void Host::client_reader(std::shared_ptr<Client> c) {
                     mark_record_dirty();
                     break;
                 }
+                // The resource panel's Free Memory: push the programs out now (silent either way).
+                if (so.key == "memory.reclaim_now") {
+                    reclaim_now_ = true;
+                    break;
+                }
                 if (so.key == "agent.resume_now") {
-                    resume_now_ = true;
+                    if (sleeping_) wake_now_ = true;
+                    else resume_now_ = true;
+                    wake_agents();
+                    break;
+                }
+                if (so.key == "agent.hibernate_now") {
+                    hibernate_now_ = true;
                     wake_agents();
                     break;
                 }
@@ -1786,15 +2004,55 @@ void Host::write_record_now() {
     if (auto r = write_recovery_record(state_dir_, copy); !r) log::warn("host", "record.json: " + r.error().what);
 }
 
+void Host::reclaim_session_memory(const char* why) noexcept {
+    try {
+        if (reclaiming_->exchange(true)) return;   // the last one still runs
+        {
+            std::lock_guard lk(mu_);
+            if (term_) term_->freeze_scrollback();
+        }
+        os::release_free_memory();
+        std::string cgroup;
+        std::vector<uint32_t> pids;
+        if (pty_) {
+            const pty::ContainmentInfo& ci = pty_->containment();
+            if (ci.kind == pty::ContainmentKind::Cgroup) cgroup = ci.handle;
+            if (auto ids = pty_->process_ids()) pids.assign(ids->begin(), ids->end());
+        }
+        last_reclaim_asked_ = std::string_view(why) == "asked";
+        ++reclaims_;
+        log::info("host", std::string("reclaim (") + why + "): " + std::to_string(pids.size()) + " processes" +
+                              (cgroup.empty() ? "" : ", cgroup " + cgroup));
+        std::thread([cgroup = std::move(cgroup), pids = std::move(pids), busy = reclaiming_] {
+            os::reclaim_memory(cgroup, pids);
+            busy->store(false);
+        }).detach();
+    } catch (...) {
+        reclaiming_->store(false);
+    }
+}
+
 void Host::ticker() {
     auto last_flush = Clock::now();
     auto last_record = Clock::now();
     auto last_cwd = Clock::now();
     // A flood leaves free memory in the allocator (row storage, checkpoint and resync snapshots);
-    // after 2 s without output it goes back to the OS, once per flood.
+    // after 2 s without output the cold scrollback pages are compressed and the free memory goes
+    // back to the OS, once per flood.
     uint64_t seen_output = 0;
     auto last_output = Clock::now();
     bool released = true;
+    // Frames still queued for a slow client at that moment are freed later: once the queues are
+    // empty the free memory goes back again.
+    bool trim_after_drain = false;
+    // A snapshot for a client (attach, a lagging client's resync) also leaves free memory once
+    // its queue drains, in the writer threads' arenas: it starts the 2 s again like output does.
+    uint32_t seen_snapshots = 0;
+    // A session without input or output for session.reclaim_after has its programs pushed out of
+    // memory, once per quiet spell.
+    uint64_t seen_input = last_input_ns_.load();
+    auto last_activity = Clock::now();
+    bool idle_reclaimed = false;
     while (!stopping_) {
         std::this_thread::sleep_for(250ms);
         if (stopping_) break;
@@ -1819,14 +2077,45 @@ void Host::ticker() {
                 seen_output = output_total_;
                 last_output = now;
                 released = false;
+                last_activity = now;
+                idle_reclaimed = false;
             }
+            if (next_snapshot_id_ != seen_snapshots) {
+                seen_snapshots = next_snapshot_id_;
+                last_output = now;
+                released = false;
+            }
+        }
+        if (const uint64_t in = last_input_ns_.load(); in != seen_input) {
+            seen_input = in;
+            last_activity = now;
+            idle_reclaimed = false;
+        }
+        const std::chrono::milliseconds reclaim_after{reclaim_after_ms_.load()};
+        // While one still runs the next waits (the kernel may take seconds to write to swap).
+        if (reclaiming_->load()) {
+        } else if (reclaim_now_.exchange(false)) {
+            reclaim_session_memory("asked");
+        } else if (!idle_reclaimed && reclaim_after.count() > 0 && now - last_activity >= reclaim_after) {
+            idle_reclaimed = true;
+            reclaim_session_memory("idle");
         }
         if (want_checkpoint) {
             if (auto r = write_checkpoint(); !r) log::warn("host", "checkpoint: " + r.error().what);
         }
         if (!released && !want_checkpoint && now - last_output >= 2s) {
+            {
+                std::lock_guard lk(mu_);
+                if (term_) term_->freeze_scrollback();
+            }
             os::release_free_memory();
+            ++heap_trims_;
             released = true;
+            trim_after_drain = client_bytes_pending() > 0;
+        } else if (released && trim_after_drain && client_bytes_pending() == 0) {
+            os::release_free_memory();
+            ++heap_trims_;
+            trim_after_drain = false;
         }
         if (dirty && now - last_record >= 2s) {
             write_record_now();

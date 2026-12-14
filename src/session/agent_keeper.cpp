@@ -201,6 +201,32 @@ std::string AgentKeeper::restore(const agents::AgentResume& rec, std::string_vie
     return done("ready");
 }
 
+std::optional<proto::ChainEntry> AgentKeeper::idle_agent(const proto::ProcessInfo& pi, const agents::AgentResume& rec) const {
+    std::shared_ptr<agents::AgentRegistry> reg;
+    {
+        std::lock_guard lk(mu_);
+        reg = registry_;
+    }
+    if (pi.foreground_pid == 0 || pi.foreground_chain.empty()) return std::nullopt;
+    const agents::AgentDescriptor* d = reg->find(rec.agent);
+    if (!d || !d->resumable()) return std::nullopt;
+    const auto facts = facts_of(pi);
+    const auto m = agents::recognize_chain(facts, *reg);
+    if (!m || !m->agent || m->agent->id != rec.agent || m->index >= pi.foreground_chain.size()) return std::nullopt;
+    if (!agents::agent_is_ready(facts, rec.agent, pi.cwd, *reg)) return std::nullopt;
+    return pi.foreground_chain[m->index];
+}
+
+std::optional<std::string> AgentKeeper::blocking_child(std::span<const std::string> child_images) {
+    static constexpr std::string_view kShells[] = {"sh",   "bash", "zsh", "fish",       "dash", "ksh",    "mksh", "tcsh",
+                                                   "csh",  "ash",  "cmd", "powershell", "pwsh", "nu",     "elvish", "xonsh"};
+    for (const auto& img : child_images) {
+        for (const auto s : kShells)
+            if (img == s) return img;
+    }
+    return std::nullopt;
+}
+
 std::optional<agents::AgentResume> agent_record_from_json(const json::Value& v) {
     if (v.is_null()) return std::nullopt;
     return agents::agent_resume_from_json(std::string_view(v.dump(false)));

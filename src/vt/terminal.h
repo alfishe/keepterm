@@ -137,6 +137,9 @@ public:
     // Collection passes run so far (tests: the passes stay O(1) per byte, collect_tables).
     uint64_t table_collections() const { return collections_; }
     const Scrollback& scrollback() const { return scrollback_; }
+    // Compresses the cold scrollback pages (Scrollback::freeze_cold): call it when the output is
+    // quiet. Returns how many pages it froze.
+    std::size_t freeze_scrollback() { return scrollback_.freeze_cold(); }
     uint64_t first_abs_line() const { return scrollback_.next_abs_line(); }
     std::u8string_view title() const { return title_; }
     std::u8string_view icon_name() const { return icon_name_; }

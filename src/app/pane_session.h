@@ -133,6 +133,10 @@ public:
     const std::string& find_partial() const { return find_partial_; }
     // The wall-clock budget of a regular expression search (tests on slow builds widen it).
     void set_regex_budget(std::chrono::milliseconds b) { regex_limits_.budget = b; }
+    // UI thread, about once a second: after 2 s without output, compresses the cold pages of the
+    // terminal's scrollback (vt::Scrollback::freeze_cold). Returns how many pages it froze, so
+    // the caller can do one pane per tick.
+    std::size_t freeze_if_quiet(std::chrono::steady_clock::time_point now);
     void find_step(int delta);
     void end_find();
     std::optional<size_t> find_current() const { return cur_match_; }
@@ -220,6 +224,8 @@ private:
     bool focused_ = false;
     bool full_next_ = true;
     std::atomic<bool> dirty_{true};
+    // steady_clock ticks of the last output or snapshot (I/O thread); 0 = none yet.
+    std::atomic<int64_t> last_output_{0};
 
     mutable std::mutex term_mu_;
     std::unique_ptr<vt::Terminal> term_;

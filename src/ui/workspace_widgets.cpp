@@ -474,6 +474,12 @@ PaneFrame::PaneFrame(MainView& mv, PaneKey pane) : Widget("pane"), mv_(mv), pane
     exit_label_ = &ex->emplace<Label>("", TextStyle::small, Tone::muted);
     exit_box_ = &add(std::move(ex));
     exit_box_->set_visible(false);
+    auto zz = std::make_unique<Badge>(std::string(), Icon::agent, Tone::muted, "asleep");
+    zz->style().position = LayoutStyle::Position::Absolute;
+    zz->style().inset = Insets{0, 0, 12, 12};
+    zz->style().inset_r = zz->style().inset_b = zz->style().fit_w = true;
+    asleep_pill_ = &add(std::move(zz));
+    asleep_pill_->set_visible(false);
 }
 
 void PaneFrame::update(const PaneItem& p, bool focused, bool multi, bool zoomed) {
@@ -509,6 +515,12 @@ void PaneFrame::update(const PaneItem& p, bool focused, bool multi, bool zoomed)
     zoom_pill_->set_visible(zoomed && !show_header);
     ro_pill_->set_visible(p.read_only);
     exit_box_->set_visible(p.exited);
+    asleep_pill_->set_visible(!p.exited && !p.asleep.empty());
+    if (!p.exited && !p.asleep.empty()) {
+        asleep_pill_->set_text(p.asleep + std::string(tr(" is asleep \xc2\xb7 press any key to wake it")));
+        asleep_pill_->set_tooltip(std::string(tr("Ended after sitting idle to free its memory (Settings > Agents). "
+                                                 "The first key starts it again with its session and then goes to it.")));
+    }
     if (p.exited) {
         exit_label_->set_text(p.exit_code ? std::string(tr("Process exited with code ")) + std::to_string(*p.exit_code)
                                           : std::string(tr("Process exited")));

@@ -21,6 +21,7 @@ enum class Osc52Policy : uint8_t { Off, WriteOnly, ReadWrite };
 struct TerminalOptions {
     uint32_t scrollback_lines = 10'000;
     uint32_t scrollback_max_bytes = 8u << 20;   // heap of the scrollback rows (Scrollback::bytes)
+    bool scrollback_compress = true;            // freeze cold pages (tests compare with it off)
     bool ambiguous_is_wide = false;             // East Asian Ambiguous width
     bool grapheme_clusters = false;             // initial value of mode 2027; off by default
     Osc52Policy osc52 = Osc52Policy::WriteOnly;

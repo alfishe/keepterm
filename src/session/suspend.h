@@ -2,8 +2,9 @@
 //
 // Each live host gets KILL mode Suspend: it saves its history and agent record, ends its shell's
 // tree and exits, keeping its folder so the next GUI restores the pane (--restore-from) and
-// resumes the agent. A host that does not answer, does not exit in time or is unresponsive is
-// ended by its process (start-time checked); its folder stays as after a crash. Every step is
+// resumes the agent. A host that does not answer or does not exit in time (an unresponsive one
+// is asked too) is ended by its process with every program under it (start-time checked); its
+// folder stays as after a crash. Every step is
 // bounded: the call returns within about `budget` whatever the hosts and their programs do.
 #pragma once
 

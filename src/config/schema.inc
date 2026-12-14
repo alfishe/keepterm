@@ -300,6 +300,9 @@ KT_KEY(session_linger_after_exit, "session.linger_after_exit", Duration, "10m", 
        "", false, "How long a host whose program ended waits for a window to acknowledge it.")
 KT_KEY(session_output_ring, "session.output_ring", Size, "4MiB", Range("256KiB", "64MiB"), NewPanes, "",
        false, "Raw output kept in memory for fast resume.")
+KT_KEY(session_reclaim_after, "session.reclaim_after", Duration, "15m", Range("0s", "168h"), Live, "resources", false,
+       "Push the memory of a session's programs out to swap after this long without input or output (Linux with a "
+       "delegated cgroup, Windows); 0s is off.")
 
 // ---------------------------------------------------------------- [agents]
 KT_KEY(agents_restore, "agents.restore", Bool, true, NoRange, Live, "general", true,
@@ -314,6 +317,11 @@ KT_KEY(agents_restore_timeout_scale, "agents.restore_timeout_scale", Float, 1.0,
        false, "Multiplies the restore ready timeouts, for slow machines.")
 KT_KEY(agents_restore_skip, "agents.restore_skip", List, List(), NoRange, Live, "agents", true,
        "Agent ids (\"claude\", \"qodercli\") whose sessions are not recorded or restored while agents.restore is on.")
+KT_KEY(agents_hibernate, "agents.hibernate", Bool, true, NoRange, Live, "agents", true,
+       "End an agent that sat idle at its prompt for agents.hibernate_after; the first key in its pane starts it again "
+       "with its session. Never while it runs a shell (a tool command, a background task).")
+KT_KEY(agents_hibernate_after, "agents.hibernate_after", Duration, "60m", Range("10s", "168h"), Live, "agents", true,
+       "How long an agent waits idle, without input or output, before it is ended to free its memory.")
 KT_KEY(agents_refresh_limits, "agents.refresh_limits", Bool, true, NoRange, Live, "agents", false,
        "Once a minute while an agent runs, and when its popover opens, ask the agent for the account's current limits with "
        "a tiny request of its own (Claude Code: a Haiku call of about 600 tokens).")

@@ -169,7 +169,7 @@ void Menu::paint(PaintContext& p) const {
             continue;
         }
         if (m.palette) {
-            const std::optional<int> hot = hl_ == i ? cell_ : std::nullopt;
+            const int hot = hl_ == i ? cell_ : kNoCell;
             for (int c = 0; c < palette::kColors; ++c) {
                 const Rect r = cell_rect(i, c);
                 const TagColor tc = TagColor::of(c);
@@ -181,11 +181,11 @@ void Menu::paint(PaintContext& p) const {
                     p.dl.icon(Icon::check, 12, {px_round(r.x + 4, p.scale), px_round(r.y + 4, p.scale)}, ink);
                 }
             }
-            const int shown = hot ? *hot : m.palette->current.index;
+            const int shown = hot != kNoCell ? hot : m.palette->current.index;
             if (palette::valid(shown)) {
                 auto run = p.text.shape(std::string(tr(palette::name(shown))), role_for(t, TextStyle::small), p.scale);
                 const float base = px_round(y + kGridH - kGridName / 2 - run->height() / 2 + run->ascent(), p.scale);
-                p.dl.text(run, {kMenuPad + kGridInset, base}, hot ? t.fg : t.fg_muted);
+                p.dl.text(run, {kMenuPad + kGridInset, base}, hot != kNoCell ? t.fg : t.fg_muted);
             }
             continue;
         }
@@ -215,14 +215,14 @@ Rect Menu::cell_rect(size_t i, int cell) const {
                 row_y(i) + kGridTop + static_cast<float>(tone) * (kCell + kCellGap), kCell, kCell};
 }
 
-std::optional<int> Menu::cell_at(size_t i, Vec2 l) const {
-    if (i >= items_.size() || !items_[i].palette) return std::nullopt;
+int Menu::cell_at(size_t i, Vec2 l) const {
+    if (i >= items_.size() || !items_[i].palette) return kNoCell;
     for (int c = 0; c < palette::kColors; ++c) {
         // The gaps belong to the cells around them, so the pointer never falls between two.
         const Rect r = cell_rect(i, c).inset(Insets::all(-kCellGap / 2));
         if (r.contains(l)) return c;
     }
-    return std::nullopt;
+    return kNoCell;
 }
 
 void Menu::pick(size_t i, int cell) {
@@ -235,7 +235,7 @@ void Menu::pick(size_t i, int cell) {
 void Menu::on_hover(bool inside) {
     if (!inside && !sub_) {
         hl_.reset();
-        cell_.reset();
+        cell_ = kNoCell;
         invalidate_paint();
     }
 }
@@ -287,7 +287,7 @@ void Menu::activate(size_t i) {
         return;
     }
     if (items_[i].palette) {
-        if (hl_ == i && cell_) pick(i, *cell_);
+        if (hl_ == i && cell_ != kNoCell) pick(i, cell_);
         return;
     }
     auto action = items_[i].action;
@@ -297,7 +297,7 @@ void Menu::activate(size_t i) {
 
 EventResult Menu::on_pointer(PointerEvent& e) {
     const auto at = local_bounds().contains(e.local) ? item_at(e.local.y) : std::nullopt;
-    const std::optional<int> cell = at ? cell_at(*at, e.local) : std::nullopt;
+    const int cell = at ? cell_at(*at, e.local) : kNoCell;
     switch (e.type) {
         case PointerEvent::Type::Move:
             if (at != hl_ || cell != cell_) {
@@ -312,7 +312,7 @@ EventResult Menu::on_pointer(PointerEvent& e) {
         case PointerEvent::Type::Press: return EventResult::Handled;
         case PointerEvent::Type::Release:
             if (at && items_[*at].palette) {
-                if (cell) pick(*at, *cell);
+                if (cell != kNoCell) pick(*at, cell);
             } else if (at) {
                 activate(*at);
             }
@@ -326,8 +326,8 @@ EventResult Menu::on_key(const KeyEvent& k) {
     if (k.action == platform::KeyAction::release) return EventResult::Ignored;
     // Inside a palette item the arrows walk its cells; up from the first row and down from the
     // last leave it for the rows around.
-    if (hl_ && items_[*hl_].palette && cell_) {
-        const int c = *cell_, col = c % palette::kColumns, tone = c / palette::kColumns;
+    if (hl_ && items_[*hl_].palette && cell_ != kNoCell) {
+        const int c = cell_, col = c % palette::kColumns, tone = c / palette::kColumns;
         int next = -1;
         if (k.key == K::left && col > 0) next = c - 1;
         else if (k.key == K::right && col + 1 < palette::kColumns) next = c + 1;
@@ -348,7 +348,7 @@ EventResult Menu::on_key(const KeyEvent& k) {
             const auto& m = items_[static_cast<size_t>(i)];
             if (!m.separator && m.enabled) {
                 hl_ = static_cast<size_t>(i);
-                cell_.reset();
+                cell_ = kNoCell;
                 if (m.palette) {
                     // Enter on the current color (else the first, or the last when coming from below).
                     const int cur = m.palette->current.index;

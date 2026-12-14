@@ -78,6 +78,8 @@ namespace detail {
 class Face;
 }
 
+class RunCache;
+
 class FontSet {
 public:
     ~FontSet();
@@ -98,6 +100,8 @@ public:
     FaceId face_for(std::u32string_view cluster, Style, bool emoji_presentation);
 
     detail::Face* face(FaceId) const;   // internal: shaper and rasterizer
+    // The shaped runs of the terminal shapers drawing with this set (text/run_cache.h).
+    RunCache& run_cache() { return *run_cache_; }
 
 private:
     friend class FontSystem;
@@ -119,6 +123,7 @@ private:
     std::string family_;                                // resolved primary family
     std::unordered_map<std::string, FaceId> system_faces_;   // "path#index#synth" -> face (kNoFace: failed)
     uint32_t system_queries_ = 0;
+    std::unique_ptr<RunCache> run_cache_;
 };
 
 class FontSystem {

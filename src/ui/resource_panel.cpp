@@ -368,12 +368,27 @@ ResourcePanel::ResourcePanel(IWorkspaceView& view, ResourcePanelHooks hooks, Res
     sv->style().shrink = 0;
     scroll_ = &left->add(std::move(sv));
     body->add(std::move(left));
+    // The right side, as high as the tree: the detail of the selected row scrolls when it is
+    // longer, its buttons stay below it in view, so selecting a row never resizes the popover
+    // (which would move the rows under the pointer between the clicks of a double click).
+    auto side = column("side", 0);
+    side->style().grow = 1;
+    side->style().shrink = 1;
+    side->style().basis = 0.0f;
+    side->style().height = 380.0f;
     auto det = column("detail", 4);
-    det->style().grow = 1;
-    det->style().shrink = 1;
-    det->style().basis = 0.0f;
     det->style().padding = Insets{10, 4, 4, 4};
-    detail_ = &body->add(std::move(det));
+    detail_ = det.get();
+    auto dsv = std::make_unique<ScrollView>(std::move(det), "detail_scroll");
+    dsv->style().grow = 1;
+    dsv->style().shrink = 1;
+    dsv->style().basis = 0.0f;
+    detail_scroll_ = &side->add(std::move(dsv));
+    auto acts = column("actions", 6);
+    acts->style().shrink = 0;
+    acts->style().padding = Insets{6, 4, 0, 4};
+    actions_ = &side->add(std::move(acts));
+    side_ = &body->add(std::move(side));
     body_ = &add(std::move(body));
     // The Agent page scrolls: several agents in one scope do not fit the popover's height.
     auto ag = column("agent", 4);
@@ -890,6 +905,7 @@ void ResourcePanel::refresh() {
             r.cpu = st.cpu;
             r.detail = st.containment;
             r.tip = std::string(tr("Session ")) + st.session + " \xC2\xB7 " + st.containment + " \xC2\xB7 " + st.accuracy;
+            r.session = st.session;
             r.has_children = !st.roots.empty();
             r.containment = st.containment + " (" + st.accuracy + ")";
             if (st.overhead_processes)
@@ -1106,6 +1122,7 @@ void ResourcePanel::session_rows(std::vector<Row>& out, Totals& tot) {
                         r.killable = r.killable || (root.killable && root.pid != 0);
                     }
                     r.tip = std::string(tr("Session ")) + st.session + " \xC2\xB7 " + st.containment + " \xC2\xB7 " + st.accuracy;
+                    r.session = st.session;
                 } else {
                     r.valid = pi->res.valid;
                     r.memory = pi->res.memory;
@@ -1198,9 +1215,11 @@ std::string program_list(const std::vector<ProcItem>& procs, size_t max) {
 
 // The right side for a session or a project row of the Sessions page.
 void ResourcePanel::session_detail(const Row& r) {
-    auto kv = [&](const char* key, const std::string& value) {
+    // key | value [| copy button: one click puts the whole value on the clipboard]
+    auto kv = [&](const char* key, const std::string& value, const char* copy_id = nullptr) {
         if (value.empty()) return;
         auto line = row({}, 6);
+        if (copy_id) line->style().align_items = LayoutStyle::Align::Center;
         auto& k = line->emplace<Label>(std::string(tr(key)), TextStyle::small, Tone::muted);
         k.style().width = 110.0f;
         k.style().shrink = 0;
@@ -1210,6 +1229,11 @@ void ResourcePanel::session_detail(const Row& r) {
         v.style().grow = 1;
         v.style().basis = 0.0f;
         v.set_tooltip(value);
+        if (copy_id) {
+            line->add(Button::icon_button(Icon::copy, std::string(tr("Copy")) + ": " + value, [this, value] {
+                if (hooks_.copy) hooks_.copy(value);
+            }, copy_id, 20));
+        }
         detail_->add(std::move(line));
     };
     auto& gap = detail_->emplace<Widget>();
@@ -1231,6 +1255,8 @@ void ResourcePanel::session_detail(const Row& r) {
         kv("Folder", pi->cwd);
         if (!r.containment.empty()) kv("Containment", r.containment);
         if (!r.overhead.empty()) kv("keepterm overhead", r.overhead);
+        kv("Session ID", r.session, "copy_session_id");
+        if (!r.session.empty() && hooks_.session_folder) kv("Restore folder", hooks_.session_folder(r.session), "copy_session_folder");
     }
     // The heaviest processes (a session) or sessions (a project), memory and CPU side by side.
     auto& h = detail_->emplace<Label>(std::string(tr(r.kind == Row::Kind::pane ? "Top processes" : "Heaviest sessions")),
@@ -1259,18 +1285,23 @@ void ResourcePanel::session_detail(const Row& r) {
     std::stable_sort(top.begin(), top.end(), [](const auto& a, const auto& b) { return a.second.first > b.second.first; });
     for (size_t i = 0; i < top.size() && i < 4; ++i)
         kv(top[i].first.c_str(), format_bytes(top[i].second.first) + "  \xC2\xB7  " + format_cpu(top[i].second.second));
-    auto btns = row("actions", 6);
-    btns->style().margin.t = 8;
     if (r.kind == Row::Kind::pane) {
-        btns->add(std::make_unique<Button>(std::string(tr("Go to Pane")), [this, k = r.pane] { go_to_pane(k); }, Button::Kind::secondary,
-                                           "go_to_pane"));
-        btns->add(std::make_unique<Button>(std::string(tr("Processes")), [this, k = r.pane] { show_in_processes(k); },
-                                           Button::Kind::secondary, "show_processes"));
+        // Two rows: where to go, then what to do to the session.
+        auto go = row("go", 6);
+        go->add(std::make_unique<Button>(std::string(tr("Go to Pane")), [this, k = r.pane] { go_to_pane(k); }, Button::Kind::secondary,
+                                         "go_to_pane"));
+        go->add(std::make_unique<Button>(std::string(tr("Processes")), [this, k = r.pane] { show_in_processes(k); },
+                                         Button::Kind::secondary, "show_processes"));
+        actions_->add(std::move(go));
+        auto act = row("act", 6);
+        if (hooks_.free_memory && !r.session.empty())
+            act->add(std::make_unique<Button>(std::string(tr("Free Memory")), [this, k = r.pane] { hooks_.free_memory(k); },
+                                              Button::Kind::secondary, "free_memory"));
         if (r.killable)
-            btns->add(std::make_unique<Button>(std::string(tr("Kill Session")), [this, k = r.pane] { confirm_kill_session(k); },
-                                               Button::Kind::danger, "kill_session"));
+            act->add(std::make_unique<Button>(std::string(tr("Kill Session")), [this, k = r.pane] { confirm_kill_session(k); },
+                                              Button::Kind::danger, "kill_session"));
+        if (!act->children().empty()) actions_->add(std::move(act));
     }
-    detail_->add(std::move(btns));
 }
 
 void ResourcePanel::go_to_pane(PaneKey k) {
@@ -1388,6 +1419,7 @@ void ResourcePanel::set_expanded(bool large) {
     large_ = large;
     scroll_->style().height = (large ? 560.0f : 380.0f) - kHeadH;
     agent_scroll_->style().height = large ? 560.0f : 380.0f;
+    side_->style().height = large ? 560.0f : 380.0f;
     tree_w_ = 0;
     fit_tree_width();
     expand_->set_icon(large ? Icon::minimize : Icon::maximize, 13);
@@ -1397,6 +1429,7 @@ void ResourcePanel::set_expanded(bool large) {
 
 void ResourcePanel::update_detail() {
     detail_->clear_children();
+    actions_->clear_children();
     const Row* r = selected_row();
     if (!r) {
         detail_->emplace<Label>(std::string(tr("Select a row")), TextStyle::small, Tone::dim);
@@ -1486,8 +1519,7 @@ void ResourcePanel::update_detail() {
         kv("Folder", p.cwd);
         if (p.no_access) kv("Access", std::string(tr("denied: figures are partial")));
         if (r->killable) {
-            auto btns = row("actions", 6);
-            btns->style().margin.t = 8;
+            auto btns = row("kill", 6);
             const std::string id = std::to_string(r->key);
             btns->add(std::make_unique<Button>(std::string(tr("Kill")), [this, k = r->key] {
                 for (size_t i = 0; i < rows_.size(); ++i) {
@@ -1501,7 +1533,7 @@ void ResourcePanel::update_detail() {
                     }
                 }, Button::Kind::danger, "kill_tree"));
             }
-            detail_->add(std::move(btns));
+            actions_->add(std::move(btns));
         }
         return;
     }

@@ -95,6 +95,10 @@ uint64_t process_start_time(uint32_t pid);
 bool process_matches(uint32_t pid, uint64_t start_time);
 // Start-time-checked SIGKILL / TerminateProcess.
 Result<void> kill_process(uint32_t pid, uint64_t start_time);
+// Ends a program politely, then for sure: POSIX SIGTERM to it (to its process group when it leads
+// one, so the helpers it started go too), SIGKILL after `grace`; Windows TerminateProcess.
+// Returns once the process is gone, or an error when it would not go.
+Result<void> end_process(uint32_t pid, uint64_t start_time, std::chrono::milliseconds grace);
 
 struct BootId {
     std::array<uint8_t, 16> bytes{};
@@ -144,6 +148,27 @@ bool host_process_setup();
 // malloc_trim, the Windows CRT heap); a no-op where there is no such call. The host calls it once
 // after a flood has ended, so its footprint returns to what it holds.
 void release_free_memory();
+// Bytes the allocator has handed out and not got back (macOS: every malloc zone; glibc:
+// mallinfo2; Windows: the process heap's HeapSummary); 0 where there is no such call.
+uint64_t heap_in_use();
+
+// Pushes the memory of a session's programs out to swap or the compression store, so an idle
+// session costs little until it is used again (its pages then come back on demand, the first
+// touch a little slower). Linux: memory.reclaim of the session cgroup's work/ (`cgroup` is the
+// containment handle, relative to the cgroup2 mount; empty: no cgroup, nothing to do; without a
+// memory controller the write fails and nothing happens). Windows: the working set of each of
+// `pids`. macOS has no call for another process: a no-op. Best effort and silent: whatever fails
+// is skipped, nothing is reported or thrown. It may take seconds (the kernel writes to swap):
+// call it off any thread that serves clients.
+void reclaim_memory(const std::string& cgroup, const std::vector<uint32_t>& pids) noexcept;
+#ifdef __linux__
+// The cgroup directory whose memory reclaim_memory asks for: the session cgroup's work/ (the
+// programs; host/ keeps the host, whose pages serve its clients).
+std::string reclaim_cgroup_dir(const std::string& cgroup);
+// The cgroup step over an explicit cgroup directory (tests: a fake tree): asks memory.reclaim for
+// what memory.current says the group holds. False when nothing could be asked.
+bool reclaim_cgroup(const std::string& dir) noexcept;
+#endif
 
 // Calls `cb` on its own thread when the host should save its history: SIGTERM, SIGHUP, SIGINT
 // and SIGQUIT on POSIX (`final` = true; the host then ends), WM_QUERYENDSESSION (`final` =

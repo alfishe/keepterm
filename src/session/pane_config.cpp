@@ -34,6 +34,8 @@ AgentSettings agent_settings(const config::Config& c) {
     a.claude_config_dir = c.agents_claude_config_dir();
     a.restore_timeout_scale = std::clamp(c.agents_restore_timeout_scale(), 0.01, 10.0);
     a.restore_skip = c.agents_restore_skip();
+    a.hibernate = c.agents_hibernate();
+    a.hibernate_after = std::chrono::milliseconds(std::max<int64_t>(c.agents_hibernate_after(), 1000));
     a.context = c.agents_context_enabled();
     a.warn_percent = static_cast<int>(std::clamp<int64_t>(c.agents_context_warn_percent(), 1, 100));
     a.alert_percent = static_cast<int>(std::clamp<int64_t>(c.agents_context_alert_percent(), 1, 100));

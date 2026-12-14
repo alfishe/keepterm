@@ -2,6 +2,7 @@
 
 #include "text/face.h"
 #include "text/font_source.h"
+#include "text/run_cache.h"
 
 #include <algorithm>
 #include <cmath>
@@ -199,6 +200,7 @@ Result<FontSet*> FontSystem::font_set(const FontSpec& spec, const FontFiles& fil
                                       PointScale ps) {
     const float size_px = points_to_pixels(spec.size_pt, scale, ps);
     std::unique_ptr<FontSet> set(new FontSet());
+    set->run_cache_ = std::make_unique<RunCache>();
     set->system_ = this;
     set->spec_ = spec;
     set->scale_ = scale;

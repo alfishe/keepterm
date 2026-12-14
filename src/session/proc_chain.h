@@ -42,6 +42,27 @@ std::vector<proto::ChainEntry> build_chain(uint32_t root, uint32_t fg, const Pro
 // build_chain over the live table, with argv and cwd filled in.
 std::vector<proto::ChainEntry> foreground_chain(uint32_t root, uint32_t fg);
 
+// The direct children of `pid` (a child must not have started before its parent: a reused
+// pid is no child). Empty when there are none or the table cannot be read.
+struct ChildProc {
+    uint32_t pid = 0;
+    std::string image;   // as image_name()
+};
+std::vector<ChildProc> child_processes(uint32_t pid);
+
+// A process of the table, `start` as os::process_start_time.
+struct ProcEntry {
+    uint32_t pid = 0;
+    uint32_t ppid = 0;
+    uint64_t start = 0;
+};
+// Every process under `root` (its children, theirs, ...) from one read of the process table,
+// parents before their children; a child must not have started before its parent (a reused pid
+// is no child). Empty when root is gone or the table cannot be read.
+std::vector<ProcEntry> descendants(uint32_t root);
+// The walk over a given table (the platform parts read it; tests give their own).
+std::vector<ProcEntry> descendants_in(uint32_t root, const std::vector<ProcEntry>& table);
+
 // Lowercase basename without a Windows ".exe" and without a login shell's '-'.
 std::string image_name(std::string_view path);
 

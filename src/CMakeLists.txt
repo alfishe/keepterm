@@ -41,7 +41,7 @@ kt_module(kt_vt
     vt/dump.cpp
     vt/input.cpp
     vt/snapshot.cpp)
-target_link_libraries(kt_vt PUBLIC kt_base)
+target_link_libraries(kt_vt PUBLIC kt_base PRIVATE kt_zstd)   # kt_zstd: store/module.cmake
 target_compile_definitions(kt_vt PRIVATE KT_VERSION="${PROJECT_VERSION}")
 
 kt_module(kt_session_proto session/ids.cpp session/protocol.cpp session/json.cpp session/journal.cpp)

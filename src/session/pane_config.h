@@ -38,6 +38,8 @@ struct AgentSettings {
     std::string claude_config_dir;                        // agents.claude.config_dir
     double restore_timeout_scale = 1.0;                   // agents.restore_timeout_scale
     std::vector<std::string> restore_skip;                // agents.restore_skip: agent ids left alone
+    bool hibernate = true;                                // agents.hibernate
+    std::chrono::milliseconds hibernate_after{60 * 60'000};   // agents.hibernate_after
     // Context telemetry (agents.context.*, agents.codex.home; agents/context.h).
     bool context = true;                                  // agents.context.enabled
     int warn_percent = 70, alert_percent = 90;            // agents.context.warn_percent, alert_percent

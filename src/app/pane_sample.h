@@ -23,6 +23,7 @@ struct PaneSample {
     std::string saved_agent_dir;
     bool agent_restore = true;
     bool at_prompt = false;
+    std::string asleep;   // the agent the host ended for being idle (agents.hibernate); "" = none
     // The foreground command line (the shell's child: argv joined by spaces, a login '-' dropped),
     // empty at the prompt; and the shell's lowercase image. Apply Layout matches panes by them.
     std::string command;

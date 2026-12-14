@@ -2,17 +2,16 @@
 #pragma once
 
 #include <cstdint>
-#include <list>
 #include <memory>
 #include <optional>
 #include <span>
 #include <string>
 #include <string_view>
-#include <unordered_map>
 #include <vector>
 
 #include "text/atlas.h"
 #include "text/font.h"
+#include "text/run_cache.h"
 
 namespace kt::text {
 
@@ -52,26 +51,9 @@ public:
     void clear_cache();
 
     // A glyph of the run cache: cell-relative, before atlas lookup.
-    struct Shaped {
-        uint32_t glyph;      // glyph id, or code point for procedural / tofu
-        uint16_t col;        // cell offset in the run
-        uint8_t  span;
-        uint8_t  kind;       // 0 font glyph, 1 procedural, 2 tofu
-        uint16_t scale_q;    // horizontal scale-down in 1/4096 when wider than the span (0 = none)
-        int16_t  x_off, y_off;   // px from the cell origin on the baseline (y up): padding + HarfBuzz offsets
-    };
+    using Shaped = ShapedGlyph;
 
 private:
-    struct RunKey {
-        FaceId face;
-        Style style;
-        std::u32string text;   // clusters joined by U+0000 with widths encoded after each
-        bool operator==(const RunKey&) const = default;
-    };
-    struct RunKeyHash {
-        size_t operator()(const RunKey&) const noexcept;
-    };
-    using Lru = std::list<std::pair<RunKey, std::vector<Shaped>>>;
 
     void shape_run(FaceId face, Style style, std::span<const CellIn> cells, std::vector<Shaped>& out);
     bool emit(FaceId face, Style style, uint16_t base_col, std::span<const CellIn> cells,
@@ -80,8 +62,7 @@ private:
 
     FontSet& set_;
     std::optional<uint16_t> cursor_col_;
-    Lru lru_;
-    std::unordered_map<RunKey, Lru::iterator, RunKeyHash> cache_;
+    RunCache& cache_;   // the font set's, shared with every shaper of it
     ShaperStats stats_;
     struct Hb;
     std::unique_ptr<Hb> hb_;            // HarfBuzz buffer and features

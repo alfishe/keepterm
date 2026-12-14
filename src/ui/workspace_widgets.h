@@ -135,6 +135,7 @@ private:
     Badge* ro_pill_ = nullptr;   // pane.read_only
     Box* exit_box_ = nullptr;
     Label* exit_label_ = nullptr;
+    Badge* asleep_pill_ = nullptr;
     TerminalWidget* term_ = nullptr;
     bool focused_ = false, multi_ = false;
     TagColor color_;              // the pane's shown color: its header bar and focus frame

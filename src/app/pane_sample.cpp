@@ -76,6 +76,7 @@ PaneSample sample_pane(const session::proto::ProcessInfo& pi, const std::string&
     ps.saved_agent_dir = pi.saved_agent_dir;
     ps.agent_restore = pi.agent_restore;
     ps.at_prompt = pi.foreground_is_shell;
+    ps.asleep = pi.asleep;
     if (!pi.foreground_is_shell) ps.command = command_of_chain(pi.foreground_chain);
     ps.shell = pi.shell_image;
     return ps;
@@ -141,6 +142,7 @@ void apply_sample(const PaneSample& s, ui::PaneItem& out) {
     out.saved_agent_session = s.saved_agent_session;
     out.agent_restore = s.agent_restore;
     out.at_prompt = s.at_prompt;
+    out.asleep = s.asleep;
 }
 
 }  // namespace kt::app

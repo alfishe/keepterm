@@ -282,6 +282,19 @@ struct ProcessInfo {
     // none. agent_restore false: the user turned the resume off for this pane.
     std::string saved_agent, saved_agent_session, saved_agent_dir;
     bool agent_restore = true;
+    // How many times the host pushed the session's programs out of memory (session.reclaim_after,
+    // memory.reclaim_now), and why the last time: "idle" or "asked".
+    uint32_t reclaims = 0;
+    std::string last_reclaim;
+    // How many times the host gave its free heap back to the OS (2 s after output or a snapshot).
+    uint32_t heap_trims = 0;
+    // agents.hibernate: the id of the agent the host ended for being idle ("claude"; empty: none
+    // asleep), and how many times it did that in this session. The pane's first key wakes it.
+    std::string asleep;
+    uint32_t hibernations = 0;
+    // Bytes the host's allocator has handed out and not got back (os::heap_in_use); 0 where it
+    // cannot tell. Unlike the footprint it does not move with the OS's paging and compression.
+    uint64_t heap_in_use = 0;
 };
 
 // Suspend (keepterm exit / restart): the host saves its history and agent record as at the end

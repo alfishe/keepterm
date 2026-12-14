@@ -78,6 +78,10 @@ struct ResourcePanelHooks {
     std::function<void()> refresh;   // ask the agents for their figures now (the agent page opened)
     // Show a pane (its tab selected, the terminal focused). Called after the popover closed.
     std::function<void(PaneKey)> go_to_pane;
+    // Free Memory: push the session's programs out of memory now. Silent: it works or nothing.
+    std::function<void(PaneKey)> free_memory;
+    // The full path of a session's folder (what a restore reads), "" when unknown.
+    std::function<std::string(const std::string& session)> session_folder;
 };
 
 class ResourceTable;
@@ -107,6 +111,7 @@ public:
         std::string tab;                // session rows: the tab's title
         uint32_t processes = 0;         // session and project rows: the user's processes below
         std::string containment;        // pane rows (and tab rows of a single pane)
+        std::string session;            // pane rows: the session id
         std::string overhead;           // "keepterm overhead: 2 processes, 12 MB" (pane / tab rows)
         ProcItem proc;                  // process rows: the node; children = every descendant, flat
         std::vector<ProcItem> procs;    // group rows: every process below, flat
@@ -185,6 +190,11 @@ public:
 private:
     Label* title_ = nullptr;
     Box* detail_ = nullptr;
+    // The right side, as high as the tree: the detail scrolls above the selected row's buttons,
+    // which stay in view; selecting a row never resizes the popover.
+    Box* side_ = nullptr;
+    ScrollView* detail_scroll_ = nullptr;
+    Box* actions_ = nullptr;
     Button* expand_ = nullptr;
     Label* total_ = nullptr;
     ResourceTable* table_ = nullptr;

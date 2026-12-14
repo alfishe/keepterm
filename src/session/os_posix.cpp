@@ -586,6 +586,26 @@ Result<void> kill_process(uint32_t pid, uint64_t start_time) {
     return {};
 }
 
+Result<void> end_process(uint32_t pid, uint64_t start_time, std::chrono::milliseconds grace) {
+    if (!process_matches(pid, start_time)) return {};
+    const pid_t p = static_cast<pid_t>(pid);
+    const bool leader = ::getpgid(p) == p;
+    auto send = [&](int sig) { return leader ? ::kill(-p, sig) : ::kill(p, sig); };
+    if (send(SIGTERM) != 0 && errno != ESRCH) return last_os_error("kill");
+    const auto until = std::chrono::steady_clock::now() + grace;
+    while (std::chrono::steady_clock::now() < until) {
+        if (!process_matches(pid, start_time)) return {};
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    }
+    if (!process_matches(pid, start_time)) return {};
+    (void)send(SIGKILL);
+    for (int i = 0; i < 100; ++i) {
+        if (!process_matches(pid, start_time)) return {};
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    }
+    return make_error(Errc::timeout, "the process does not end");
+}
+
 BootId boot_id() {
     BootId b;
 #ifdef __APPLE__
@@ -883,6 +903,58 @@ void release_free_memory() {
     (void)malloc_zone_pressure_relief(nullptr, 0);
 #elif defined(__GLIBC__)
     (void)malloc_trim(0);
+#endif
+}
+
+uint64_t heap_in_use() {
+#if defined(__APPLE__)
+    malloc_statistics_t st{};
+    malloc_zone_statistics(nullptr, &st);
+    return st.size_in_use;
+#elif defined(__GLIBC__) && (__GLIBC__ > 2 || (__GLIBC__ == 2 && __GLIBC_MINOR__ >= 33))
+    const struct mallinfo2 mi = mallinfo2();
+    return static_cast<uint64_t>(mi.uordblks) + static_cast<uint64_t>(mi.hblkhd);
+#else
+    return 0;
+#endif
+}
+
+#ifdef __linux__
+std::string reclaim_cgroup_dir(const std::string& cgroup) { return "/sys/fs/cgroup" + cgroup + "/work"; }
+
+bool reclaim_cgroup(const std::string& dir) noexcept {
+    try {
+        char buf[32] = {};
+        const int cur = ::open((dir + "/memory.current").c_str(), O_RDONLY | O_CLOEXEC);
+        if (cur < 0) return false;
+        const ssize_t n = ::read(cur, buf, sizeof buf - 1);
+        ::close(cur);
+        if (n <= 0) return false;
+        const unsigned long long bytes = std::strtoull(buf, nullptr, 10);
+        if (bytes == 0) return true;   // nothing to push out
+        const int fd = ::open((dir + "/memory.reclaim").c_str(), O_WRONLY | O_CLOEXEC);
+        if (fd < 0) return false;
+        const std::string req = std::to_string(bytes);
+        // EAGAIN: the kernel pushed out less than asked (what is left is in use or has no swap).
+        const ssize_t w = ::write(fd, req.data(), req.size());
+        (void)w;
+        ::close(fd);
+        return true;
+    } catch (...) {
+        return false;
+    }
+}
+#endif
+
+void reclaim_memory(const std::string& cgroup, const std::vector<uint32_t>& pids) noexcept {
+    (void)pids;
+#ifdef __linux__
+    try {
+        if (!cgroup.empty()) (void)reclaim_cgroup(reclaim_cgroup_dir(cgroup));
+    } catch (...) {
+    }
+#else
+    (void)cgroup;
 #endif
 }
 

@@ -1,6 +1,7 @@
 #include "session/proc_chain.h"
 
 #include <algorithm>
+#include <unordered_map>
 
 namespace kt::session {
 
@@ -54,6 +55,33 @@ std::vector<proto::ChainEntry> foreground_chain(uint32_t root, uint32_t fg) {
         e.cwd = process_cwd(e.pid);
     }
     return chain;
+}
+
+std::vector<ProcEntry> descendants_in(uint32_t root, const std::vector<ProcEntry>& table) {
+    std::vector<ProcEntry> out;
+    std::unordered_multimap<uint32_t, const ProcEntry*> kids;
+    uint64_t root_start = 0;
+    for (const auto& e : table) {
+        if (e.pid == root) root_start = e.start;
+        else if (e.pid != 0) kids.emplace(e.ppid, &e);
+    }
+    if (root == 0 || root_start == 0) return out;
+    std::vector<ProcEntry> todo{{root, 0, root_start}};
+    // A table is finite, but a corrupt one (a cycle of reused pids) must not loop: each pid once.
+    std::unordered_map<uint32_t, bool> seen{{root, true}};
+    while (!todo.empty()) {
+        const ProcEntry parent = todo.back();
+        todo.pop_back();
+        const auto [b, e] = kids.equal_range(parent.pid);
+        for (auto it = b; it != e; ++it) {
+            const ProcEntry& c = *it->second;
+            if (c.start < parent.start || seen[c.pid]) continue;
+            seen[c.pid] = true;
+            out.push_back(c);
+            todo.push_back(c);
+        }
+    }
+    return out;
 }
 
 }  // namespace kt::session

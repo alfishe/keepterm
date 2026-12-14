@@ -38,7 +38,7 @@ Terminal::Terminal(GridSize size, const TerminalOptions& opts, TerminalSink* sin
       parser_(ParserOptions{opts.max_osc_bytes}),
       primary_(size.cols, size.rows),
       active_(&primary_),
-      scrollback_(opts.scrollback_lines, opts.scrollback_max_bytes) {
+      scrollback_(opts.scrollback_lines, opts.scrollback_max_bytes, opts.scrollback_compress) {
     full_reset();
 }
 
@@ -1260,9 +1260,9 @@ void Terminal::collect_tables() {
     };
     rewrite_screen(primary_);
     if (alt_) rewrite_screen(*alt_);
-    for (std::size_t i = 0; i < scrollback_.size(); ++i) {
-        for (Cell& c : scrollback_.cells_mut(i)) rewrite(c);
-    }
+    scrollback_.rewrite_cells([&](std::span<Cell> cells) {
+        for (Cell& c : cells) rewrite(c);
+    });
     link_ = link_map[link_];
     // The pen keeps its Style by value; re-intern it (no recursion: the table now has room).
     pen_.index = styles_.intern(pen_.style);

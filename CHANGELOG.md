@@ -7,6 +7,28 @@ start a new empty `[Unreleased]`, and push the tag `vX.Y.Z`.
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-13
+
+- **Idle agents hibernate:** an agent that waited at its prompt for an hour (`agents.hibernate_after`, default 60m)
+  without input or output is ended to free its memory, never while it runs a tool command or a background task. The
+  pane keeps its screen and shows an "asleep" badge; the first key or paste starts the agent again with its
+  conversation (`claude --resume`) and then hands it the held input. `agents.hibernate = false` turns it off; both
+  settings are in Settings → Idle Agents and take effect at once.
+- **Idle sessions give their memory back:** a session with no input and no output for 15 minutes
+  (`session.reclaim_after`, `0s` turns it off) is pushed out of memory once per quiet spell: its scrollback is
+  compressed, the host returns its free heap, and the OS is asked to page the session's programs out (Linux: the
+  session's cgroup, Windows: every working set). The Sessions page of the resource popover has Free Memory to do it at
+  once, and rows to copy the session id and restore folder.
+- **Compressed scrollback:** the cold pages of a quiet terminal (2 s without output) are compressed with zstd, in the
+  session host and in the app; agent transcripts take about a tenth of the memory, output speed is unchanged.
+- **Less memory for shaping:** one cache of shaped text per font set serves every pane and is bounded to 2 MB; each
+  pane used to keep its own, about 35 MB per pane with an agent's spinner redrawing.
+- **Linux:** with a systemd user manager every session host runs in its own `keepterm-<profile>-<id>.scope`; scopes a
+  dead host left behind are stopped.
+- **Fixed:** a session host that did not answer at shutdown or suspend was ended without its programs, which went on
+  running; its whole process tree is now listed while it still runs and ended with it.
+- **Fixed:** a session host kept the memory it had queued for a slow client after the client had read it.
+
 - **Colors for projects, tabs and panes:** a palette of 32 colors (8 hues in 4 tones, the same in the light and dark
   themes) replaces the 9 project colors. A tab and a pane can have a color of their own; without one, a tab shows its
   project's and a pane its tab's. The colors show as bars: next to the project and tab names in the sidebar (thinner

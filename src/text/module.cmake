@@ -101,6 +101,7 @@ kt_module(kt_text
     ${CMAKE_CURRENT_LIST_DIR}/font_source.cpp
     ${CMAKE_CURRENT_LIST_DIR}/procedural.cpp
     ${CMAKE_CURRENT_LIST_DIR}/raster.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/run_cache.cpp
     ${CMAKE_CURRENT_LIST_DIR}/terminal_shaper.cpp)
 target_link_libraries(kt_text PUBLIC kt_base PRIVATE kt_harfbuzz kt_freetype)
 set_target_properties(kt_text PROPERTIES KT_CORE ON)

@@ -3,16 +3,25 @@
 #ifdef __linux__
 #include <dirent.h>
 #include <fcntl.h>
+#include <spawn.h>
+#include <sys/wait.h>
 #include <sys/stat.h>
 #include <sys/statfs.h>
 #include <sys/xattr.h>
 #include <unistd.h>
 
 #include <cerrno>
+#include <chrono>
+#include <csignal>
 #include <cstring>
+#include <thread>
 #include <fstream>
 #include <sstream>
 #include <vector>
+#endif
+
+#ifdef __linux__
+extern char** environ;
 #endif
 
 namespace kt::resources {
@@ -68,12 +77,12 @@ std::string unified_cgroup_path(std::string_view text) {
     return {};
 }
 
-bool cgroup_delegated(const std::string& dir, bool systemd) {
+bool cgroup_delegated(const std::string& dir, bool systemd, bool own_scope) {
     struct stat st{};
     if (::stat(dir.c_str(), &st) != 0 || !S_ISDIR(st.st_mode) || st.st_uid != ::getuid()) return false;
     if (::access((dir + "/cgroup.procs").c_str(), W_OK) != 0) return false;
     if (::access((dir + "/cgroup.subtree_control").c_str(), W_OK) != 0) return false;
-    if (!systemd) return true;
+    if (!systemd || own_scope) return true;
     // systemd 251+ marks delegated subtrees; writing into a managed one would break its view.
     for (const char* name : {"trusted.delegate", "user.delegate"}) {
         if (::getxattr(dir.c_str(), name, nullptr, 0) >= 0) return true;
@@ -114,7 +123,7 @@ HostContainment setup_cgroup(const CgroupEnv& env, std::string_view session_id, 
     std::string rel = env.self_cgroup;
     if (rel == "/") rel.clear();
     const std::string parent = env.mount + rel;
-    if (!cgroup_delegated(parent, env.systemd)) {
+    if (!cgroup_delegated(parent, env.systemd, env.own_scope)) {
         c.note = "cgroup " + env.self_cgroup + " is not delegated";
         return c;
     }
@@ -168,6 +177,102 @@ HostContainment setup_cgroup(const CgroupEnv& env, std::string_view session_id, 
     return c;
 }
 
+namespace {
+bool run_busctl(const std::vector<std::string>& cmd) {
+    std::vector<char*> argv;
+    for (const auto& a : cmd) argv.push_back(const_cast<char*>(a.c_str()));
+    argv.push_back(nullptr);
+    posix_spawn_file_actions_t fa;
+    posix_spawn_file_actions_init(&fa);
+    for (int fd = 0; fd <= 2; ++fd) posix_spawn_file_actions_addopen(&fa, fd, "/dev/null", fd == 0 ? O_RDONLY : O_WRONLY, 0);
+    pid_t child = -1;
+    const int rc = ::posix_spawnp(&child, "busctl", &fa, nullptr, argv.data(), environ);
+    posix_spawn_file_actions_destroy(&fa);
+    if (rc != 0) return false;
+    int status = 0;
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(4);
+    pid_t w = 0;
+    while ((w = ::waitpid(child, &status, WNOHANG)) == 0 && std::chrono::steady_clock::now() < deadline)
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    if (w == 0) {
+        (void)::kill(child, SIGKILL);
+        (void)::waitpid(child, &status, 0);
+        return false;
+    }
+    return w > 0 && WIFEXITED(status) && WEXITSTATUS(status) == 0;
+}
+}  // namespace
+
+std::string own_scope_unit(std::string_view session_id, std::string_view profile) {
+    std::string u = prefix_of(profile) + std::string(session_id);
+    for (char& ch : u) {
+        const bool ok = (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') || ch == ':' ||
+                        ch == '_' || ch == '.' || ch == '-';
+        if (!ok) ch = '_';
+    }
+    return u + ".scope";
+}
+
+std::vector<std::string> own_scope_command(std::string_view session_id, std::string_view profile, int pid) {
+    // StartTransientUnit(name, mode, properties a(sv), aux a(sa(sv))): the scope takes `pid`;
+    // Delegate=yes gives us its subtree; CollectMode drops it once empty, even after a failure.
+    return {"busctl", "--user", "--quiet", "--timeout=3", "call", "org.freedesktop.systemd1",
+            "/org/freedesktop/systemd1", "org.freedesktop.systemd1.Manager", "StartTransientUnit", "ssa(sv)a(sa(sv))",
+            own_scope_unit(session_id, profile), "fail", "6", "PIDs", "au", "1", std::to_string(pid), "Delegate", "b",
+            "true", "MemoryAccounting", "b", "true", "TasksAccounting", "b", "true", "CollectMode", "s",
+            "inactive-or-failed", "Description", "s", "keepterm session " + std::string(session_id), "0"};
+}
+
+bool move_into_own_scope(std::string_view session_id, std::string_view profile, std::string& note) {
+    if (!run_busctl(own_scope_command(session_id, profile, static_cast<int>(::getpid())))) {
+        note = "busctl StartTransientUnit failed (no busctl, no user manager on the bus, or a timeout)";
+        return false;
+    }
+    // The start job moves the pid; wait until it is in.
+    const std::string unit = "/" + own_scope_unit(session_id, profile);
+    for (int i = 0; i < 300; ++i) {
+        const std::string cg = unified_cgroup_path(read_text("/proc/self/cgroup"));
+        if (cg.size() >= unit.size() && cg.compare(cg.size() - unit.size(), unit.size(), unit) == 0) return true;
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    note = "the scope " + unit.substr(1) + " did not take the host";
+    return false;
+}
+
+
+std::vector<std::string> stale_own_scopes(const std::string& parent, std::string_view profile, int min_age_s) {
+    std::vector<std::string> out;
+    const std::string prefix = prefix_of(profile);
+    DIR* d = ::opendir(parent.c_str());
+    if (!d) return out;
+    std::vector<std::string> names;
+    while (dirent* e = ::readdir(d)) {
+        const std::string n = e->d_name;
+        if (n.size() > prefix.size() + 6 && n.compare(0, prefix.size(), prefix) == 0 && n.compare(n.size() - 6, 6, ".scope") == 0)
+            names.push_back(n);
+    }
+    ::closedir(d);
+    const auto now = std::chrono::system_clock::now();
+    for (const auto& n : names) {
+        const std::string dir = parent + "/" + n;
+        // Never populated: no process now, none below, and nothing ever charged to it.
+        if (read_text(dir + "/cgroup.events").find("populated 0") == std::string::npos) continue;
+        struct stat st{};
+        if (::stat(dir.c_str(), &st) != 0) continue;
+        const auto made = std::chrono::system_clock::from_time_t(st.st_ctime);
+        if (now - made < std::chrono::seconds(min_age_s)) continue;
+        if (::access((dir + "/" + n.substr(0, n.size() - 6)).c_str(), F_OK) == 0) continue;   // a host made its session cgroup: it lived
+        out.push_back(n);
+    }
+    return out;
+}
+
+void stop_own_scopes(const std::vector<std::string>& units) {
+    for (const auto& u : units)
+        (void)run_busctl({"busctl", "--user", "--quiet", "--timeout=3", "call", "org.freedesktop.systemd1", "/org/freedesktop/systemd1",
+                          "org.freedesktop.systemd1.Manager", "StopUnit", "ss", u, "replace"});
+}
+
 HostContainment setup_host_containment(std::string_view session_id, std::string_view profile, bool subreaper) {
     CgroupEnv env;
     env.mount = "/sys/fs/cgroup";
@@ -177,7 +282,22 @@ HostContainment setup_host_containment(std::string_view session_id, std::string_
         env.self_cgroup = unified_cgroup_path(read_text("/proc/self/cgroup"));
         struct stat st{};
         env.systemd = ::stat("/run/systemd/system", &st) == 0;
+        std::string step2;
+        if (env.systemd && !env.self_cgroup.empty() &&
+            !cgroup_delegated(env.mount + (env.self_cgroup == "/" ? std::string() : env.self_cgroup), true)) {
+            if (move_into_own_scope(session_id, profile, step2)) {
+                env.self_cgroup = unified_cgroup_path(read_text("/proc/self/cgroup"));
+                env.own_scope = true;
+                step2 = "own scope " + own_scope_unit(session_id, profile);
+                // Scopes of hosts that died before they moved in stay active for good: stop them.
+                const std::string scope_dir = env.mount + env.self_cgroup;
+                const auto stale = stale_own_scopes(scope_dir.substr(0, scope_dir.rfind('/')), profile);
+                stop_own_scopes(stale);
+                if (!stale.empty()) step2 += "; stopped " + std::to_string(stale.size()) + " empty scopes";
+            }
+        }
         c = setup_cgroup(env, session_id, profile);
+        if (!step2.empty()) c.note = step2 + "; " + c.note;
     } else {
         c.note = "no cgroup v2 at /sys/fs/cgroup";
     }

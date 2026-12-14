@@ -468,7 +468,9 @@ public:
     explicit Menu(std::vector<MenuItem> items, std::string id = "menu");
     const std::vector<MenuItem>& items() const { return items_; }
     std::optional<size_t> highlighted() const { return hl_; }
-    std::optional<int> highlighted_cell() const { return cell_; }   // in a palette item
+    std::optional<int> highlighted_cell() const {   // in a palette item
+        return cell_ == kNoCell ? std::nullopt : std::optional<int>(cell_);
+    }
     void activate(size_t i);
     void set_parent_menu(Menu* p) { parent_menu_ = p; }
 
@@ -486,8 +488,11 @@ protected:
 private:
     float row_y(size_t i) const;
     std::optional<size_t> item_at(float y) const;
-    // The palette cell under a point of item i (menu-local), if any.
-    std::optional<int> cell_at(size_t i, Vec2 local) const;
+    // The palette cell under a point of item i (menu-local), or kNoCell. The cell is a plain int, not
+    // an optional: an empty optional's payload is uninitialised, and gcc -O3 compares it before the
+    // flag, which valgrind reports on every pointer move.
+    static constexpr int kNoCell = -1;
+    int cell_at(size_t i, Vec2 local) const;
     Rect cell_rect(size_t i, int cell) const;
     void pick(size_t i, int cell);
     void open_submenu(size_t i);
@@ -495,7 +500,7 @@ private:
     void close_all();
     std::vector<MenuItem> items_;
     std::optional<size_t> hl_;
-    std::optional<int> cell_;      // the highlighted palette cell of item hl_
+    int cell_ = kNoCell;           // the highlighted palette cell of item hl_
     Menu* parent_menu_ = nullptr;
     WidgetId sub_ = 0;
     std::optional<size_t> sub_index_;

@@ -13,8 +13,10 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
+#include <vector>
 
 #include "agents/agent_resume.h"
 #include "agents/registry.h"
@@ -66,6 +68,13 @@ public:
     // The restore of one pane, blocking. Returns the outcome of the log line ("ready",
     // "not ready in time", "the user took over", ...). The line is logged (category agents).
     std::string restore(const agents::AgentResume& record, std::string_view session_id);
+
+    // agents.hibernate: the process of `rec`'s agent when it runs in the foreground chain of `pi`,
+    // can be resumed and says it waits for input; nullopt otherwise.
+    std::optional<proto::ChainEntry> idle_agent(const proto::ProcessInfo& pi, const agents::AgentResume& rec) const;
+    // A child that keeps an agent from being ended: a shell (a tool command, a background task,
+    // a dev server the agent started). MCP servers and other helpers are no shells. Empty = none.
+    static std::optional<std::string> blocking_child(std::span<const std::string> child_images);
 
     // The facts of the chain entries for the agents module.
     static std::vector<agents::ProcessFacts> facts_of(const proto::ProcessInfo&);

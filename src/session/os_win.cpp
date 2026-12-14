@@ -558,6 +558,18 @@ Result<void> kill_process(uint32_t pid, uint64_t start_time) {
     return {};
 }
 
+Result<void> end_process(uint32_t pid, uint64_t start_time, std::chrono::milliseconds) {
+    // No polite ending for a console program from outside its console: the agents keep their
+    // sessions on disk as they go, so the hard one loses nothing.
+    if (!process_matches(pid, start_time)) return {};
+    if (auto r = kill_process(pid, start_time); !r && process_matches(pid, start_time)) return r;
+    for (int i = 0; i < 100; ++i) {
+        if (!process_matches(pid, start_time)) return {};
+        ::Sleep(20);
+    }
+    return make_error(Errc::timeout, "the process does not end");
+}
+
 BootId boot_id() {
     // No public boot id: the boot time, rounded. Never exact; the pid check decides.
     BootId b;
@@ -767,6 +779,29 @@ std::size_t LazyPages::resident_bytes() const {
 void release_free_memory() {
     (void)_heapmin();
     (void)HeapCompact(GetProcessHeap(), 0);
+}
+
+uint64_t heap_in_use() {
+    HEAP_SUMMARY hs{};
+    hs.cb = sizeof hs;
+    if (!::HeapSummary(::GetProcessHeap(), 0, &hs)) return 0;
+    return hs.cbAllocated;
+}
+
+void reclaim_memory(const std::string&, const std::vector<uint32_t>& pids) noexcept {
+    try {
+        const DWORD self = ::GetCurrentProcessId();
+        for (const uint32_t pid : pids) {
+            if (pid == 0 || pid == self) continue;
+            HANDLE h = ::OpenProcess(PROCESS_SET_QUOTA | PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+            if (!h) continue;   // gone, or not ours
+            // (SIZE_T)-1 twice: empty the working set; the pages go to the standby and modified
+            // lists (the compression store, the page file) and fault back in on use.
+            (void)::SetProcessWorkingSetSize(h, static_cast<SIZE_T>(-1), static_cast<SIZE_T>(-1));
+            ::CloseHandle(h);
+        }
+    } catch (...) {
+    }
 }
 
 std::vector<std::string> detached_environment(const std::vector<std::string>&, std::vector<std::string> env) { return env; }

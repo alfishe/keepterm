@@ -738,6 +738,14 @@ void encode(const ProcessInfo& m, std::vector<std::byte>& out) {
         w.str(22, m.saved_agent_dir);
     }
     if (!m.agent_restore) w.u8(23, 0);
+    if (m.reclaims) {
+        w.u32(24, m.reclaims);
+        w.str(25, m.last_reclaim);
+    }
+    if (m.heap_trims) w.u32(26, m.heap_trims);
+    if (!m.asleep.empty()) w.str(27, m.asleep);
+    if (m.hibernations) w.u32(28, m.hibernations);
+    if (m.heap_in_use) w.u64(29, m.heap_in_use);
 }
 
 namespace {
@@ -819,6 +827,12 @@ Result<void> decode(std::span<const std::byte> payload, ProcessInfo& m) {
             case 21: return tlv_str(f, m.saved_agent_session, 256);
             case 22: return tlv_str(f, m.saved_agent_dir, kMaxPath);
             case 23: return tlv_bool(f, m.agent_restore);
+            case 24: return tlv_u32(f, m.reclaims);
+            case 25: return tlv_str(f, m.last_reclaim, 16);
+            case 26: return tlv_u32(f, m.heap_trims);
+            case 27: return tlv_str(f, m.asleep, 64);
+            case 28: return tlv_u32(f, m.hibernations);
+            case 29: return tlv_u64(f, m.heap_in_use);
             default: return true;
         }
     });

@@ -12,7 +12,6 @@ namespace kt::text {
 
 namespace {
 
-constexpr size_t kRunCacheSize = 8192;
 constexpr uint32_t kTofuKeyFace = kProceduralFace + 1;
 
 enum : uint8_t { kBlank = 0, kSpacer = 1, kText = 2, kProcedural = 3, kTofu = 4 };
@@ -37,12 +36,7 @@ struct TerminalShaper::Hb {
     }
 };
 
-size_t TerminalShaper::RunKeyHash::operator()(const RunKey& k) const noexcept {
-    size_t h = std::hash<std::u32string>{}(k.text);
-    return h ^ (size_t{k.face} * 0x9E3779B1u) ^ (static_cast<size_t>(k.style) << 20);
-}
-
-TerminalShaper::TerminalShaper(FontSet& set) : set_(set), hb_(std::make_unique<Hb>()) {
+TerminalShaper::TerminalShaper(FontSet& set) : set_(set), cache_(set.run_cache()), hb_(std::make_unique<Hb>()) {
     hb_->buf = hb_buffer_create();
     std::vector<std::string> feats;
     if (!set.spec().ligatures) feats = {"liga=0", "calt=0", "dlig=0"};
@@ -59,10 +53,7 @@ TerminalShaper::~TerminalShaper() = default;
 
 void TerminalShaper::set_cursor_col(std::optional<uint16_t> col) { cursor_col_ = col; }
 
-void TerminalShaper::clear_cache() {
-    cache_.clear();
-    lru_.clear();
-}
+void TerminalShaper::clear_cache() { cache_.clear(); }
 
 void TerminalShaper::shape_cmap(FaceId face_id, std::span<const CellIn> cells, std::vector<Shaped>& out) {
     const detail::Face* face = set_.face(face_id);
@@ -291,28 +282,26 @@ bool TerminalShaper::shape_row(std::span<const CellIn> row, std::vector<GlyphOut
         ++stats_.runs;
 
         RunKey key{cc.face, row[i].style, {}};
-        key.text.reserve(cells.size() * 3);
+        key.text.reserve(cells.size());
         for (const CellIn& c : cells) {
-            if (c.cluster.empty()) key.text.push_back(U' ');
-            else key.text.append(c.cluster);
-            key.text.push_back(U'\0');
-            key.text.push_back(static_cast<char32_t>(c.width));
+            if (c.cluster.empty() && c.width == 1) {
+                key.text.push_back(U' ');
+            } else if (c.width == 1 && c.cluster.size() == 1 && c.cluster[0] != U'\0') {
+                key.text.push_back(c.cluster[0]);
+            } else {   // a prefix-free form, so that no two rows share a key
+                key.text.push_back(U'\0');
+                key.text.push_back(static_cast<char32_t>(c.width));
+                key.text.push_back(static_cast<char32_t>(c.cluster.size()));
+                key.text.append(c.cluster);
+            }
         }
-        const std::vector<Shaped>* glyphs = nullptr;
-        if (auto it = cache_.find(key); it != cache_.end()) {
+        const std::vector<Shaped>* glyphs = cache_.find(key);
+        if (glyphs) {
             ++stats_.cache_hits;
-            lru_.splice(lru_.begin(), lru_, it->second);
-            glyphs = &it->second->second;
         } else {
             shaped.clear();
             shape_run(cc.face, row[i].style, cells, shaped);
-            if (cache_.size() >= kRunCacheSize) {
-                cache_.erase(lru_.back().first);
-                lru_.pop_back();
-            }
-            lru_.emplace_front(key, shaped);
-            cache_.emplace(std::move(key), lru_.begin());
-            glyphs = &lru_.front().second;
+            glyphs = &cache_.insert(std::move(key), shaped);
         }
         complete &= emit(cc.face, row[i].style, static_cast<uint16_t>(i), cells, *glyphs, out);
         i = j;

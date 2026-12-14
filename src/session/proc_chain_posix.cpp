@@ -7,6 +7,7 @@
 #include <iterator>
 #include <string>
 
+#include <dirent.h>
 #include <unistd.h>
 
 #ifdef __APPLE__
@@ -98,6 +99,100 @@ ProcReader make_proc_reader() {
 #endif
         return f;
     };
+}
+
+std::vector<ChildProc> child_processes(uint32_t pid) {
+    std::vector<ChildProc> out;
+    if (pid == 0) return out;
+    const ProcReader read = make_proc_reader();
+    const auto parent = read(pid);
+    if (!parent) return out;
+    auto take = [&](uint32_t c) {
+        const auto f = read(c);
+        if (f && f->ppid == pid && f->start >= parent->start) out.push_back({c, f->image});
+    };
+#ifdef __APPLE__
+    std::vector<pid_t> pids(256);
+    for (;;) {
+        const int n = ::proc_listchildpids(static_cast<pid_t>(pid), pids.data(), static_cast<int>(pids.size() * sizeof(pid_t)));
+        if (n <= 0) return out;
+        // libproc returns the number of pids; a full buffer is retried bigger.
+        const std::size_t count = static_cast<std::size_t>(n);
+        if (count < pids.size()) {
+            for (std::size_t i = 0; i < count; ++i)
+                if (pids[i] > 0) take(static_cast<uint32_t>(pids[i]));
+            return out;
+        }
+        if (pids.size() >= 65536) return out;
+        pids.resize(pids.size() * 4);
+    }
+#else
+    DIR* d = ::opendir("/proc");
+    if (!d) return out;
+    while (const dirent* e = ::readdir(d)) {
+        char* end = nullptr;
+        const unsigned long c = std::strtoul(e->d_name, &end, 10);
+        if (!end || *end != 0 || c == 0 || c == pid) continue;
+        // Cheap first: the ppid field of stat, before the full read.
+        const std::string stat = slurp("/proc/" + std::string(e->d_name) + "/stat", 4096);
+        const auto rp = stat.rfind(')');
+        if (rp == std::string::npos || rp + 4 >= stat.size()) continue;
+        const std::size_t sp = stat.find(' ', rp + 2);
+        if (sp == std::string::npos) continue;
+        if (std::strtoul(stat.c_str() + sp + 1, nullptr, 10) != pid) continue;
+        take(static_cast<uint32_t>(c));
+    }
+    ::closedir(d);
+    return out;
+#endif
+}
+
+std::vector<ProcEntry> descendants(uint32_t root) {
+    std::vector<ProcEntry> table;
+    if (root == 0) return {};
+#ifdef __APPLE__
+    const ProcReader read = make_proc_reader();
+    std::vector<pid_t> pids(4096);
+    for (;;) {
+        const int n = ::proc_listallpids(pids.data(), static_cast<int>(pids.size() * sizeof(pid_t)));
+        if (n <= 0) return {};
+        if (static_cast<std::size_t>(n) < pids.size()) {
+            pids.resize(static_cast<std::size_t>(n));
+            break;
+        }
+        if (pids.size() >= (1u << 20)) return {};
+        pids.resize(pids.size() * 4);
+    }
+    for (const pid_t p : pids) {
+        if (p <= 0) continue;
+        if (const auto f = read(static_cast<uint32_t>(p))) table.push_back({static_cast<uint32_t>(p), f->ppid, f->start});
+    }
+#else
+    // One pass over /proc: the ppid (field 4) and the start (field 22) of every stat.
+    DIR* d = ::opendir("/proc");
+    if (!d) return {};
+    while (const dirent* e = ::readdir(d)) {
+        char* end = nullptr;
+        const unsigned long pid = std::strtoul(e->d_name, &end, 10);
+        if (!end || *end != 0 || pid == 0) continue;
+        const std::string stat = slurp("/proc/" + std::string(e->d_name) + "/stat", 4096);
+        const auto rp = stat.rfind(')');
+        if (rp == std::string::npos) continue;
+        ProcEntry pe;
+        pe.pid = static_cast<uint32_t>(pid);
+        std::size_t pos = rp + 2;
+        for (int field = 3; field <= 22 && pos < stat.size(); ++field) {
+            if (field == 4) pe.ppid = static_cast<uint32_t>(std::strtoul(stat.c_str() + pos, nullptr, 10));
+            if (field == 22) pe.start = std::strtoull(stat.c_str() + pos, nullptr, 10);
+            pos = stat.find(' ', pos);
+            if (pos == std::string::npos) break;
+            ++pos;
+        }
+        if (pe.start) table.push_back(pe);
+    }
+    ::closedir(d);
+#endif
+    return descendants_in(root, table);
 }
 
 std::vector<std::string> process_argv(uint32_t pid) {

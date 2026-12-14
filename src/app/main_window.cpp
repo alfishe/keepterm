@@ -5141,6 +5141,24 @@ private:
             mv_->sync();
             mv_->focus_active_pane();
         };
+#ifdef KT_HAVE_SESSIONS
+        h.free_memory = [this](ui::PaneKey k) {
+            // Silent by design: the host pushes the programs out, or nothing happens.
+            const ws::Pane* p = pane_of_key(k);
+            if (!p || p->endpoint.empty()) return;
+            run_worker([endpoint = p->endpoint] {
+                try {
+                    (void)session::send_option(endpoint, "memory.reclaim_now", "1", 2000);
+                } catch (...) {
+                }
+            });
+        };
+        h.session_folder = [](const std::string& session) -> std::string {
+            auto paths = session::os::paths();
+            if (!paths || !session::SessionId::parse(session)) return {};
+            return session::os::join(paths->state_sessions, session);
+        };
+#endif
         panel_ = ui::show_resource_panel(*uiw_, *adapter_, std::move(h), scope, anchor, above);
         if (monitor_) monitor_->poke();
         refresh_agent_limits(std::chrono::seconds(10));
@@ -5656,11 +5674,16 @@ private:
         });
     }
 
-    // Once a second: the runtime's tick (palette usage saves), the status figures.
+    // Once a second: the runtime's tick (palette usage saves), the status figures, the
+    // scrollback of one quiet pane compressed (one per tick: a few ms each, never all at once).
     void tick_timer() {
         tick_timer_ = p_.loop().add_timer(Clock::now() + std::chrono::seconds(1), [this] {
             tick_timer_ = 0;
             if (rt_) rt_->tick();
+            const auto now = std::chrono::steady_clock::now();
+            for (auto& [key, ps] : panes_) {
+                if (ps && ps->freeze_if_quiet(now) > 0) break;
+            }
             if (status_dirty_ && win_) win_->request_frame();
             tick_timer();
         });

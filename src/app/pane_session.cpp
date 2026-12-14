@@ -882,7 +882,15 @@ void PaneSession::modes_changed(const vt::InputModes& m) {
 
 // ---------------------------------------------------------------- SessionEvents (I/O thread)
 
+std::size_t PaneSession::freeze_if_quiet(std::chrono::steady_clock::time_point now) {
+    const std::chrono::steady_clock::time_point last{std::chrono::steady_clock::duration{last_output_.load()}};
+    if (now - last < std::chrono::seconds(2)) return 0;
+    std::lock_guard lk(term_mu_);
+    return term_ ? term_->freeze_scrollback() : 0;
+}
+
 void PaneSession::on_output(std::span<const std::byte> bytes) {
+    last_output_ = std::chrono::steady_clock::now().time_since_epoch().count();
     bool retry = false;
     {
         std::lock_guard lk(term_mu_);
@@ -982,6 +990,7 @@ void PaneSession::on_exit(int code) {
 }
 
 void PaneSession::on_snapshot(std::vector<std::byte> ktsn, bool resync) {
+    last_output_ = std::chrono::steady_clock::now().time_since_epoch().count();
     auto t = vt::Terminal::restore(ktsn, term_opts_, this);
     if (!t) {
         log::error("gui", "session snapshot: " + t.error().what);

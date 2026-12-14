@@ -232,6 +232,14 @@ std::vector<PaneDef> build() {
                           {"agents.restore_timeout_scale", "Restore timeout scale", "Raise on slow machines.", C::Slider, 0.5, "agents.restore"},
                           {"agents.claude.config_dir", "Claude Code config folder", "Empty: ~/.claude or CLAUDE_CONFIG_DIR.", C::Text},
                       }},
+                     {"Idle Agents",
+                      {
+                          {"agents.hibernate", "End idle agents to free memory",
+                           "The first key in its pane starts it again.", C::Toggle, 0,
+                           "agents.restore"},
+                          {"agents.hibernate_after", "End them after", "Without input or output, waiting at the prompt.", C::Text, 0,
+                           "agents.hibernate"},
+                      }},
                      {"Limits",
                       {
                           {"agents.refresh_limits", "Refresh limits from the agent",
@@ -251,6 +259,12 @@ std::vector<PaneDef> build() {
                           {"resources.show_total", "Show the total", "", C::Auto, 0, "resources.enabled"},
                           {"resources.windows.allow_breakaway", "Track processes that leave the job", "", C::Auto, 0, {}, kWindows},
                           {"resources.linux.exclude_page_cache", "Exclude the page cache", "", C::Auto, 0, {}, kLinux},
+                      }},
+                     {"Idle Sessions",
+                      {
+                          {"session.reclaim_after", "Free memory of idle sessions after",
+                           "Moved to swap until used. 0s: never.", C::Text, 0, {},
+                           kWindows | kLinux},
                       }},
                      {"Memory Warnings",
                       {
