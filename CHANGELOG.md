@@ -7,6 +7,8 @@ start a new empty `[Unreleased]`, and push the tag `vX.Y.Z`.
 
 ## [Unreleased]
 
+- **Replace Project Path with Current Directory** works: the palette command makes the focused pane's folder the
+  project's folder (the name, tabs and sessions stay). Before, it only said it was not available.
 - **Font size per project, kept:** Increase / Decrease / Reset Font Size change the terminal font of the project the
   window shows (scratch and the quick terminal have their own too), and the size is saved: each project opens with its
   size after a restart. Before, one size served every project of a window and went back to `font.size` at every start.

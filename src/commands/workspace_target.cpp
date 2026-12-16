@@ -251,6 +251,17 @@ Status WorkspaceTarget::remove_project(bool force) {
     return done(ws_.remove_project(p, force));
 }
 
+// The shown project's folder becomes the focused pane's folder (what the shell last reported).
+// The name, tabs and sessions stay; new tabs and the layout file use the new folder.
+Status WorkspaceTarget::replace_project_path() {
+    const ws::ProjectId p = shown();
+    if (ws::is_fixed_workspace(p) || !ws_.project(p)) return none("No project is open");
+    const ws::Tab* t = tab();
+    const ws::Pane* pane = t ? ws_.pane(t->focused) : nullptr;
+    if (!pane || pane->last_cwd.empty()) return none("The pane's folder is not known");
+    return done(ws_.set_project_path(p, pane->last_cwd));
+}
+
 Status WorkspaceTarget::select_project_relative(int delta) {
     const auto projects = ws_.projects();
     if (projects.empty()) return none("No projects");

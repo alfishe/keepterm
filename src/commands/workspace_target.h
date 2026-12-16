@@ -55,6 +55,7 @@ public:
     Status set_pane_read_only(bool on) override;
 
     Status remove_project(bool force) override;
+    Status replace_project_path() override;
     Status select_project_relative(int delta) override;
     Status close_window() override;
 
