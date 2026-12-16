@@ -293,6 +293,7 @@ private:
     std::atomic<bool> ended_{false};   // EXIT_STATUS sent
     bool delete_on_end_ = false;  // KILL from a client: the pane is gone
     bool pane_closed_ = false;    // EXIT_ACK{pane_closed}
+    bool gui_seen_ = false;       // under mu_: a GUI client attached once
     std::atomic<bool> replaying_{false};   // recover_session() feeds the old history
     HistoryCatchUp* catchup_ = nullptr;    // while replaying_ with the store: gets the commands
     std::unique_ptr<store::LockFile> host_lock_, series_lock_;
@@ -798,12 +799,20 @@ void Host::pty_reader() {
             enqueue(*c, frame);
             any_gui = any_gui || c->role == proto::Role::Gui;
         }
-        if (any_gui) {
+        // No GUI attached yet: the one that spawned this host may be on its way (the program
+        // ended first). It gets the screen and EXIT_STATUS when it attaches; without the wait
+        // the host would be gone and the pane would take it for a dead session to restore.
+        // A KILL (or a spawner that gave up) ends the pane: nobody is waited for then.
+        const bool awaited = !gui_seen_ && !delete_on_end_;
+        if (any_gui || awaited) {
             exit_cv_.wait_for(lk, o_.linger, [&] {
+                bool gui = false;
                 for (auto& c : clients_) {
-                    if (c->attached && c->role == proto::Role::Gui && !c->exit_acked) return false;
+                    if (!c->attached || c->role != proto::Role::Gui) continue;
+                    if (!c->exit_acked) return false;
+                    gui = true;
                 }
-                return true;
+                return gui || !awaited;
             });
         }
         pane_closed = delete_on_end_ || pane_closed_;
@@ -1538,6 +1547,7 @@ void Host::client_reader(std::shared_ptr<Client> c) {
                 c->attached = true;
                 c->size = a.size;
                 if (c->role == proto::Role::Gui) {
+                    gui_seen_ = true;
                     auto cur = leader_.lock();
                     if (!cur) {
                         set_leader(c);   // applies its size before the snapshot

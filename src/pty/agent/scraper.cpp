@@ -353,7 +353,10 @@ std::string Scraper::scrape(IConsole& con) {
         // At the bottom with a marker to go by but none that measures, the shift is unknown.
         if (mrow >= 0) base = top_ - (marker_row_ - mrow);
         else if (prow >= 0 && pending_sure_) base = top_ - (pending_from_ - prow);
-        else if (same && a.win_top + a.win_h >= a.buf_h && (marker_row_ >= 0 || pending_from_ >= 0)) lost = true;
+        else if (same && a.win_top + a.win_h >= a.buf_h &&
+                 (marker_row_ >= 0 || pending_from_ >= 0 || (!fresh_up && last_.win_top + last_.win_h < last_.buf_h)))
+            lost = true;   // or the buffer filled since the last scrape, with no marker placed yet
+        if (same && skip_due_) lost = true;   // an earlier skip could not be painted yet
         from = a.win_top;
         if (same && !lost && a.win_top > base && a.win_top - base <= kMaxCatchUp) from = base;
         // No marker to go by (none yet, or lost): an anchor is written before the rows are read,
@@ -405,11 +408,29 @@ std::string Scraper::scrape(IConsole& con) {
             break;
         }
     }
-    // After three moving reads the last one is used and the next probe scrapes again. Rows
-    // that left the window are sent for good: from a full buffer, whose content may have
-    // shifted while they were read, they are a skip rather than a guess.
+    // After three moving reads the next probe scrapes again. Nothing of such a read is painted
+    // from a full buffer (also one that filled while it was read) when rows left the window or
+    // a skip is due: the shift it would be painted at is unknown, so the window could repeat
+    // rows the host has, and the markers would no longer match the host's rows (the next
+    // scrape would send rows that left the window again). The host's model and the markers
+    // stay as they were. With a marker that measures the shift later, the rows wait in the
+    // buffer (if the marker leaves it meanwhile, that is a skip). With none, waiting lets the
+    // content shift unmeasured: the rows above the window are a skip, painted by the next read
+    // that settles (from the window down, a short one), so the window and the markers match.
+    // Elsewhere the last read is used.
     need_full_ = !consistent;
-    if (!consistent && from < a.win_top && a.win_top + a.win_h >= a.buf_h) lost = true;
+    if (!consistent) {
+        bool filled = a.win_top + a.win_h >= a.buf_h;
+        if (!filled) {
+            ConInfo c;
+            filled = con.info(c) && c.win_top + c.win_h >= c.buf_h;
+        }
+        if (lost || (filled && from < a.win_top)) {
+            if (lost || !(mrow >= 0 || (prow >= 0 && pending_sure_))) skip_due_ = true;
+            ++unsettled_;
+            return {};
+        }
+    }
 
     const bool alt = a.buf_h <= a.win_h;
     if (fresh_up) {
@@ -429,6 +450,7 @@ std::string Scraper::scrape(IConsole& con) {
         alt_ = alt;
         valid_ = false;
     }
+    if (lost) skip_due_ = false;
     if (lost) {
         // The marker left the buffer: rows went by unseen. The host's screen goes to its
         // scrollback as it is, then one dim line says so, then the window is painted afresh.

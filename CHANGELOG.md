@@ -18,6 +18,13 @@ start a new empty `[Unreleased]`, and push the tag `vX.Y.Z`.
   the date once that is not today), the memory it held when it was ended, "any key wakes it" and a **Wake** button.
   Wake starts the agent again with its session; the pill's tooltip says why it sleeps and that its conversation is
   kept.
+- **Fixed:** on Windows Server 2016 (the console agent), a flood of output under load could repeat a screenful of
+  lines in the scrollback and the history, or drop lines without the "output skipped" notice: a read of the console
+  that never settled was painted anyway. Such a read now sends nothing; the next one catches up, or, when nothing
+  could measure how far the console moved meanwhile, marks the skip.
+- **Fixed:** a program that ended before the window attached to its new session (a short command) could make the
+  pane start it again as a dead session; the session now waits for the window and shows the final screen and exit
+  code.
 - **Fixed:** `tools/release_notes.py` failed on a Windows console whose code page has no "→"; it writes UTF-8 now.
 
 ## [0.2.0] - 2026-12-13

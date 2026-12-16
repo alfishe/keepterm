@@ -26,8 +26,10 @@
 //     leaves the window gets a skip notice before it (its cells blanked).
 //     An idle console gets no writes. A long read goes in chunks; with a marker each chunk is
 //     checked against it and read again where its rows went if the content shifted meanwhile.
-//     Without one, a full buffer's first rows are read again to see a shift. A read that never
-//     settles leaves the rows above the window as a skip.
+//     Without one, a full buffer's first rows are read again to see a shift. A read of a full
+//     buffer that never settles sends nothing; the next scrape tries again. With no marker to
+//     measure the shift meanwhile (or the buffer filled since the last scrape before any marker
+//     was placed), the rows above the window are a skip, painted by the next read that settles.
 //   - Until the host got any content, a scrape catches up the rows above the window too
 //     (output before the first scrape, or before a reset by a resize right after the spawn),
 //     after a skip notice if the window already reached the bottom of the buffer.
@@ -104,6 +106,9 @@ public:
     uint64_t change_count() const { return changes_; }
     // Times output was lost (the sync marker left the buffer).
     uint64_t skip_count() const { return skips_; }
+    // Scrapes that sent nothing: the content of the full buffer shifted under every read.
+    // (A skip found by one of them is painted by the next scrape whose read settles.)
+    uint64_t unsettled_count() const { return unsettled_; }
 
 private:
     void reset_model(std::string& o, int w, int h, int32_t top);
@@ -136,6 +141,7 @@ private:
     bool need_full_ = false;
     bool repaint_ = false;
     bool fresh_ = true;   // the host got blanks only so far
+    bool skip_due_ = false;   // a skip was found but not painted: the next scrape paints it
     std::vector<ConCell> model_;
     std::vector<ConCell> scratch_;
     std::vector<ConCell> check_;   // the first rows read again, to see a shift without a marker
@@ -150,7 +156,7 @@ private:
     int32_t pending_from_ = -1;      // the row it was written to
     bool pending_sure_ = false;      // and it is there: nothing shifted while it was written
     uint32_t marker_n_ = 0;
-    uint64_t scrapes_ = 0, changes_ = 0, skips_ = 0;
+    uint64_t scrapes_ = 0, changes_ = 0, skips_ = 0, unsettled_ = 0;
 };
 
 }  // namespace kt::pty::agent
