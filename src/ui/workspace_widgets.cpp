@@ -1,5 +1,6 @@
 #include "ui/workspace_widgets.h"
 
+#include <ctime>
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -136,6 +137,26 @@ std::string format_bytes(uint64_t b) {
     else if (b < 1024ull * 1024 * 1024) std::snprintf(buf, sizeof buf, "%.0f MB", v / (1024.0 * 1024));
     else std::snprintf(buf, sizeof buf, "%.1f GB", v / (1024.0 * 1024 * 1024));
     return buf;
+}
+
+std::string local_when(uint64_t unix_s, uint64_t now_s) {
+    const std::time_t t = static_cast<std::time_t>(unix_s);
+    const std::time_t now = static_cast<std::time_t>(now_s);
+    std::tm tm{}, tn{};
+#ifdef _WIN32
+    localtime_s(&tm, &t);
+    localtime_s(&tn, &now);
+#else
+    localtime_r(&t, &tm);
+    localtime_r(&now, &tn);
+#endif
+    char b[48];
+    if (tm.tm_year == tn.tm_year && tm.tm_yday == tn.tm_yday) std::strftime(b, sizeof b, "%H:%M", &tm);
+    else if (tm.tm_year == tn.tm_year && unix_s <= now_s) std::strftime(b, sizeof b, "%b %e, %H:%M", &tm);
+    else std::strftime(b, sizeof b, "%b %e %Y, %H:%M", &tm);
+    std::string s = b;
+    if (const auto sp = s.find("  "); sp != std::string::npos) s.erase(sp, 1);   // %e pads "Dec  3"
+    return s;
 }
 
 StorageUsage storage_usage(uint64_t used, uint64_t limit) {
@@ -422,6 +443,47 @@ Rect TerminalWidget::ime_caret_rect() const {
 
 // ---------------------------------------------------------------- PaneFrame
 
+namespace {
+
+// The sleeping agent's notice: the pane's frozen screen washed out (still readable), a pill in
+// the middle: a moon, the agent's name, since when and what it held, and Wake.
+class SleepScrim final : public Box {
+public:
+    SleepScrim() : Box("asleep", LayoutStyle::Dir::Column) {}
+    void paint(PaintContext& p) const override { p.dl.rect(local_bounds(), p.theme.bg.with_alpha(0.5f)); }
+};
+
+class SleepPill final : public Box {
+public:
+    SleepPill() : Box("asleep_card", LayoutStyle::Dir::Row) {}
+    void paint(PaintContext& p) const override {
+        const Theme& t = p.theme;
+        const Rect b = local_bounds();
+        p.dl.shadow(b.translated({0, 4}), b.h / 2, 14, t.shadow);
+        p.dl.round_rect(b, b.h / 2, t.inverse_surface());
+    }
+};
+
+// A crescent: a warm disc with the pill's color cut out of its upper right.
+class Moon final : public Widget {
+public:
+    explicit Moon(float size) : Widget("asleep_moon"), size_(size) {
+        style().width = style().height = size;
+        style().shrink = 0;
+    }
+    void paint(PaintContext& p) const override {
+        const float r = size_ / 2;
+        p.dl.round_rect({0, 0, size_, size_}, r, Color::rgb(0xF0C878));
+        const float o = r * 0.55f;
+        p.dl.round_rect({o, -r * 0.25f, size_, size_}, r, p.theme.inverse_surface());
+    }
+
+private:
+    float size_;
+};
+
+}  // namespace
+
 PaneFrame::PaneFrame(MainView& mv, PaneKey pane) : Widget("pane"), mv_(mv), pane_(pane), dim_(*this, 0) {
     style().dir = LayoutStyle::Dir::Column;
     style().clip = true;
@@ -474,12 +536,47 @@ PaneFrame::PaneFrame(MainView& mv, PaneKey pane) : Widget("pane"), mv_(mv), pane
     exit_label_ = &ex->emplace<Label>("", TextStyle::small, Tone::muted);
     exit_box_ = &add(std::move(ex));
     exit_box_->set_visible(false);
-    auto zz = std::make_unique<Badge>(std::string(), Icon::agent, Tone::muted, "asleep");
+    // Over the whole terminal while its agent sleeps: what happened, and how to get it back.
+    auto zz = std::make_unique<SleepScrim>();
     zz->style().position = LayoutStyle::Position::Absolute;
-    zz->style().inset = Insets{0, 0, 12, 12};
-    zz->style().inset_r = zz->style().inset_b = zz->style().fit_w = true;
-    asleep_pill_ = &add(std::move(zz));
-    asleep_pill_->set_visible(false);
+    zz->style().align_items = LayoutStyle::Align::Center;
+    zz->style().justify = LayoutStyle::Justify::Center;
+    zz->style().padding = Insets::hv(12, 12);
+    auto card = std::make_unique<SleepPill>();
+    card->style().align_items = LayoutStyle::Align::Center;
+    card->style().gap = 12;
+    card->style().padding = Insets{18, 10, 10, 10};
+    card->style().max_w = 520;
+    card->style().shrink = 1;
+    card->set_tooltip(std::string(tr("keepterm ended the agent while it sat idle at its prompt, to free its memory. "
+                                     "Its conversation is kept: waking it resumes it where it stopped. "
+                                     "Settings > Idle Agents sets when this happens.")));
+    card->emplace<Moon>(22.0f);
+    auto lines = column("asleep_lines", 2);
+    lines->style().grow = 1;
+    lines->style().shrink = 1;
+    asleep_title_ = &lines->emplace<Label>("", TextStyle::body_bold, Tone::inverse, "asleep_title");
+    asleep_title_->set_elide(Label::Elide::end);
+    asleep_text_ = &lines->emplace<Label>("", TextStyle::small, Tone::inverse_muted, "asleep_text");
+    asleep_text_->set_elide(Label::Elide::end);
+    card->add(std::move(lines));
+    auto actions = row("asleep_actions", 0);
+    actions->style().shrink = 0;
+    asleep_wake_ = &actions->emplace<Button>(
+        "",
+        [this] {
+            if (!mv_.hooks().wake_agent) return;   // disabled while waking: one request
+            waking_ = true;
+            asleep_wake_->set_label(std::string(tr("Waking\xe2\x80\xa6")));
+            asleep_wake_->set_enabled(false);
+            mv_.hooks().wake_agent(pane_);
+        },
+        Button::Kind::inverse, "wake");
+    asleep_wake_->style().height = 34.0f;
+    card->add(std::move(actions));
+    zz->add(std::move(card));
+    asleep_ = &add(std::move(zz));
+    asleep_->set_visible(false);
 }
 
 void PaneFrame::update(const PaneItem& p, bool focused, bool multi, bool zoomed) {
@@ -515,11 +612,18 @@ void PaneFrame::update(const PaneItem& p, bool focused, bool multi, bool zoomed)
     zoom_pill_->set_visible(zoomed && !show_header);
     ro_pill_->set_visible(p.read_only);
     exit_box_->set_visible(p.exited);
-    asleep_pill_->set_visible(!p.exited && !p.asleep.empty());
-    if (!p.exited && !p.asleep.empty()) {
-        asleep_pill_->set_text(p.asleep + std::string(tr(" is asleep \xc2\xb7 press any key to wake it")));
-        asleep_pill_->set_tooltip(std::string(tr("Ended after sitting idle to free its memory (Settings > Agents). "
-                                                 "The first key starts it again with its session and then goes to it.")));
+    const bool asleep = !p.exited && !p.asleep.empty();
+    asleep_->set_visible(asleep);
+    if (!asleep) waking_ = false;
+    if (asleep) {
+        // Below the header: its buttons (close, zoom) stay usable.
+        asleep_->style().inset = Insets{0, show_header ? 20.0f : 0.0f, 0, 0};
+        asleep_title_->set_text(agent_title(p.asleep) + std::string(tr(" is asleep")));
+        asleep_text_->set_text(asleep_facts(p, static_cast<uint64_t>(std::time(nullptr))));
+        if (!waking_) {
+            asleep_wake_->set_label(std::string(tr("Wake")));
+            asleep_wake_->set_enabled(true);
+        }
     }
     if (p.exited) {
         exit_label_->set_text(p.exit_code ? std::string(tr("Process exited with code ")) + std::to_string(*p.exit_code)
@@ -1154,6 +1258,14 @@ std::string format_tokens(uint64_t n) {
         std::snprintf(b, sizeof b, "%llu", static_cast<unsigned long long>(n));
     }
     return b;
+}
+
+std::string asleep_facts(const PaneItem& p, uint64_t now_s) {
+    std::string s;
+    const std::string dot = " \xC2\xB7 ";
+    if (p.asleep_since) s = std::string(tr("Since ")) + local_when(p.asleep_since, now_s);
+    if (p.asleep_memory) s += (s.empty() ? "" : dot) + format_bytes(p.asleep_memory) + std::string(tr(" freed"));
+    return s + (s.empty() ? "" : dot) + std::string(tr("any key wakes it"));
 }
 
 std::string agent_title(const std::string& id) {

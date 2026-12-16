@@ -1,6 +1,7 @@
 #include "workspace/state.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <functional>
 #include <set>
@@ -166,6 +167,7 @@ Value workspace_json(const ProjectWorkspace& w, const StateSnapshot& s) {
     Value v = with_extra(w.extra);
     v.set("project", str(w.project.to_string()));
     if (w.active_tab) v.set("active_tab", str(w.active_tab->to_string()));
+    if (w.font_delta != 0) v.set("font_delta", Value::number(w.font_delta));
     Value tabs = Value::array();
     for (const auto& t : w.tabs) tabs.push(tab_json(t, s));
     v.set("tabs", std::move(tabs));
@@ -253,6 +255,13 @@ std::string serialize_state(const StateSnapshot& s, const WriterInfo& wi, std::i
     for (const auto& w : s.windows)
         if (!w.quick) wins.push(window_json(w));
     doc.set("windows", std::move(wins));
+    if (!s.window_zoom.empty()) {
+        Value zoom = Value::object();
+        for (const auto& [k, z] : s.window_zoom) zoom.set(k, Value::number(z));
+        doc.set("window_zoom", std::move(zoom));
+    } else {
+        doc.erase("window_zoom");
+    }
     return doc.dump(true);
 }
 
@@ -453,7 +462,11 @@ struct Reader {
             }
         }
         if (auto a = ref_id<TabId>(v, "active_tab")) w.active_tab = *a;
-        w.extra = extra_of(v, {"project", "active_tab", "tabs"});
+        if (const Value* f = v.get("font_delta")) {
+            const double d = f->as_double().value_or(0.0);
+            if (std::isfinite(d)) w.font_delta = std::clamp(d, -kMaxFontDelta, kMaxFontDelta);
+        }
+        w.extra = extra_of(v, {"project", "active_tab", "font_delta", "tabs"});
         return w;
     }
 
@@ -537,6 +550,7 @@ void repair_state(StateSnapshot& s, IRandom& rng, RepairLog& log) {
             if (w.project == kScratchProject && !have_scratch) {
                 scratch.active_tab = w.active_tab;
                 scratch.extra = w.extra;
+                scratch.font_delta = w.font_delta;
             }
             have_scratch = have_scratch || w.project == kScratchProject;
             for (auto& t : w.tabs) scratch.tabs.push_back(std::move(t));
@@ -689,9 +703,15 @@ WsResult<ParseOutcome> parse_state(std::string_view text, IRandom& rng) {
     if (const auto* arr = array_of("windows"))
         for (const auto& v : *arr)
             if (auto w = rd.window(v)) s.windows.push_back(std::move(*w));
+    if (const Value* z = doc.get("window_zoom"); z && z->is_object())
+        for (const auto& [k, v] : z->members()) {
+            const double d = v.as_double().value_or(1.0);
+            if (!k.empty() && k.size() <= 32 && std::isfinite(d) && d != 1.0)
+                s.window_zoom[k] = std::clamp(d, kMinWindowZoom, kMaxWindowZoom);
+        }
     if (rd.structural) return ws_error(WsErrc::StateCorrupt, "the state file is damaged", rd.why);
     s.extra = Reader::extra_of(doc, {"schema", "writer", "saved_at", "projects", "workspaces", "quick_terminal",
-                                     "recent_folders", "windows"});
+                                     "recent_folders", "windows", "window_zoom"});
     repair_state(s, rng, out.repairs);
     return out;
 }

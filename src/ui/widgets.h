@@ -19,7 +19,8 @@ enum class TextStyle : uint8_t { body, body_bold, small, small_bold, title, larg
 FontRole role_for(const Theme&, TextStyle);
 
 // Semantic colors.
-enum class Tone : uint8_t { normal, muted, dim, accent, success, warning, failure, on_accent };
+// inverse, inverse_muted: text on Theme::inverse_surface.
+enum class Tone : uint8_t { normal, muted, dim, accent, success, warning, failure, on_accent, inverse, inverse_muted };
 Color tone_color(const Theme&, Tone);
 
 // The modifier of standard shortcuts (copy, select all): Cmd on macOS, Ctrl elsewhere.
@@ -135,7 +136,8 @@ public:
         run_.reset();
         Widget::on_text_metrics_changed();
     }
-    enum class Kind : uint8_t { primary, secondary, plain, icon, danger };
+    // inverse: a rounded pill in inverse_fg on an inverse_surface (the sleeping agent's Wake).
+    enum class Kind : uint8_t { primary, secondary, plain, icon, danger, inverse };
     Button(std::string label, std::function<void()> on_click, Kind kind = Kind::secondary, std::string id = {});
     static std::unique_ptr<Button> icon_button(Icon icon, std::string tooltip, std::function<void()> on_click, std::string id = {},
                                                float size = 22);

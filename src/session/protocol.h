@@ -292,6 +292,10 @@ struct ProcessInfo {
     // asleep), and how many times it did that in this session. The pane's first key wakes it.
     std::string asleep;
     uint32_t hibernations = 0;
+    // While `asleep`: when the host ended the agent (Unix seconds), and the memory its process
+    // tree held at that moment (bytes, the resource monitor's main figure); 0 = unknown.
+    uint64_t asleep_since = 0;
+    uint64_t asleep_memory = 0;
     // Bytes the host's allocator has handed out and not got back (os::heap_in_use); 0 where it
     // cannot tell. Unlike the footprint it does not move with the OS's paging and compression.
     uint64_t heap_in_use = 0;

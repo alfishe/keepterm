@@ -117,11 +117,18 @@ struct Tab {
     std::uint64_t rev = 0;
 };
 
+// Limits of ProjectWorkspace::font_delta (points) and StateSnapshot::window_zoom.
+inline constexpr double kMaxFontDelta = 92;
+inline constexpr double kMinWindowZoom = 0.5, kMaxWindowZoom = 3.0;
+
 struct ProjectWorkspace {              // one per project, plus scratch and quick
     ProjectId project;
     std::vector<Tab> tabs;             // display order
     std::optional<TabId> active_tab;   // fallback for windows that have none
     json::Value extra;
+    // The terminal font size of its panes, in points above (or below) font.size: the zoom
+    // (Increase / Decrease / Reset Font Size) of the panes of this project.
+    double font_delta = 0;
 };
 
 struct WindowState {
@@ -172,6 +179,9 @@ struct StateSnapshot {
     QuickTerminalState quick;
     std::vector<WindowState> windows;
     std::vector<RecentFolder> recent_folders;     // most recent first
+    // The content zoom of the app's other windows, by kind ("settings", "history", "output"):
+    // they open with it again. A kind without an entry opens at 1.
+    std::map<std::string, double> window_zoom;
     std::map<PaneId, Pane> panes;                 // every pane of every tab
     json::Value extra;                            // unknown top-level keys
 };

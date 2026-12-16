@@ -21,7 +21,14 @@
 //   -- <argv...>               program to run instead of the user's shell
 #pragma once
 
+#include <cstdint>
+#include <functional>
+
 namespace kt::session {
+
+// The memory a process tree holds (bytes; 0 = unknown), for the sleeping agent's notice. The
+// keepterm binary sets it from the resource monitor before host_main; unset, the host reports 0.
+void set_tree_memory_probe(std::function<uint64_t(uint32_t pid)>);
 
 // argv[i] is "--session-host". Returns the process exit code.
 int host_main(int argc, char** argv, int i);

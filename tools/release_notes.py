@@ -58,7 +58,8 @@ def main() -> int:
     if not body:
         print(f"CHANGELOG.md has no notes for [{version}]", file=sys.stderr)
         return 1
-    print(body)
+    # UTF-8 whatever the console's code page (Windows: cp1251 cannot write "→").
+    sys.stdout.buffer.write((body + "\n").encode("utf-8"))
     return 0
 
 

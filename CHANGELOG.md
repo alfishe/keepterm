@@ -7,6 +7,19 @@ start a new empty `[Unreleased]`, and push the tag `vX.Y.Z`.
 
 ## [Unreleased]
 
+- **Font size per project, kept:** Increase / Decrease / Reset Font Size change the terminal font of the project the
+  window shows (scratch and the quick terminal have their own too), and the size is saved: each project opens with its
+  size after a restart. Before, one size served every project of a window and went back to `font.size` at every start.
+  The panes of other projects keep their size and grid while one project zooms. The size is relative to `font.size`,
+  so a new `font.size` in Settings moves every project with it. The Settings, Session History and output windows keep
+  their zoom across restarts as well, and the Settings window now zooms with the font size keys on Windows and Linux.
+- **A sleeping agent is plain to see:** the small "asleep" chip in the corner is replaced by a notice over the whole
+  terminal: the frozen screen washed out, and a pill in the middle with the agent's name, since when it sleeps (with
+  the date once that is not today), the memory it held when it was ended, "any key wakes it" and a **Wake** button.
+  Wake starts the agent again with its session; the pill's tooltip says why it sleeps and that its conversation is
+  kept.
+- **Fixed:** `tools/release_notes.py` failed on a Windows console whose code page has no "→"; it writes UTF-8 now.
+
 ## [0.2.0] - 2026-12-13
 
 - **Idle agents hibernate:** an agent that waited at its prompt for an hour (`agents.hibernate_after`, default 60m)

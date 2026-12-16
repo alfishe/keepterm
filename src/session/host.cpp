@@ -67,6 +67,11 @@
 namespace kt::session {
 namespace {
 
+std::function<uint64_t(uint32_t)>& tree_memory_probe() {
+    static std::function<uint64_t(uint32_t)> probe;
+    return probe;
+}
+
 using Clock = std::chrono::steady_clock;
 using namespace std::chrono_literals;
 
@@ -329,6 +334,8 @@ private:
     // Under mu_: the agent of asleep_ is gone and the hibernation counted and logged. Clients see
     // it asleep only from then on, not while it is still being ended.
     bool asleep_shown_ = false;
+    uint64_t asleep_since_ = 0;    // under mu_: Unix seconds the agent was ended
+    uint64_t asleep_memory_ = 0;   // under mu_: what its process tree held then (bytes, 0 = unknown)
     std::atomic<bool> sleeping_{false};
     std::atomic<bool> wake_now_{false};
     std::atomic<bool> hibernate_now_{false};
@@ -1115,7 +1122,11 @@ proto::ProcessInfo Host::process_info_locked(const Result<pty::Pid>& fg) {
     pi.reclaims = reclaims_.load();
     pi.heap_trims = heap_trims_.load();
     if (pi.reclaims) pi.last_reclaim = last_reclaim_asked_ ? "asked" : "idle";
-    if (sleeping_ && asleep_ && asleep_shown_) pi.asleep = asleep_->agent;
+    if (sleeping_ && asleep_ && asleep_shown_) {
+        pi.asleep = asleep_->agent;
+        pi.asleep_since = asleep_since_;
+        pi.asleep_memory = asleep_memory_;
+    }
     pi.hibernations = hibernations_.load();
     pi.heap_in_use = os::heap_in_use();
     if (auto a = agent_record_from_json(record_.agent)) {
@@ -1386,6 +1397,7 @@ bool Host::hibernate_agent(const char* why, bool& said) {
     }
     sleeping_ = true;   // from here the keys are held for the agent
     const uint64_t start = os::process_start_time(agent->pid);
+    const uint64_t memory = tree_memory_probe() ? tree_memory_probe()(agent->pid) : 0;
     if (auto r = os::end_process(agent->pid, start, 10s); !r) {
         sleeping_ = false;
         {
@@ -1407,6 +1419,9 @@ bool Host::hibernate_agent(const char* why, bool& said) {
     {
         std::lock_guard lk(mu_);
         asleep_shown_ = true;
+        asleep_since_ = static_cast<uint64_t>(
+            std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count());
+        asleep_memory_ = memory;
     }
     return true;
 }
@@ -2166,6 +2181,8 @@ bool parse_size(const std::string& s, vt::GridSize& g) {
 }
 
 }  // namespace
+
+void set_tree_memory_probe(std::function<uint64_t(uint32_t pid)> f) { tree_memory_probe() = std::move(f); }
 
 int host_main(int argc, char** argv, int i) {
     const bool subreaper = os::host_process_setup();

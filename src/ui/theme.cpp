@@ -4,6 +4,12 @@
 
 namespace kt::ui {
 
+Color Theme::inverse_surface() const {
+    return scheme == Scheme::light ? over(fg.with_alpha(0.92f), bg) : over(Color::rgb(0xFFFFFF, 0.16f), surface_raised);
+}
+
+Color Theme::inverse_fg() const { return scheme == Scheme::light ? bg : fg; }
+
 namespace {
 
 float lin(float c) { return c <= 0.04045f ? c / 12.92f : std::pow((c + 0.055f) / 1.055f, 2.4f); }

@@ -16,6 +16,9 @@
 namespace kt::ui {
 
 std::string format_bytes(uint64_t bytes);          // "812 MB", "1.2 GB"
+// A local moment, as short as stays clear: "14:32" today, "Dec 13, 14:32" earlier this year,
+// "Dec 13 2025, 14:32" before (and for a clock set back). Unix seconds.
+std::string local_when(uint64_t unix_s, uint64_t now_s);
 // The status bar's history figures: "1.2 GB of 5 GB" under a limit; without one (0 or
 // UINT64_MAX, the store's "off") the size alone and no limit.
 StorageUsage storage_usage(uint64_t used, uint64_t limit);
@@ -26,6 +29,9 @@ std::string format_uptime(uint64_t seconds);        // "45s", "12m", "1h 0m", "2
 std::string format_context_percent(float percent);   // "4%", "<1%", "100%": whole numbers
 std::string format_tokens(uint64_t n);              // "850", "37.5k", "200k", "1M"
 std::string agent_title(const std::string& id);     // "claude" -> "Claude Code"
+// The sleeping agent's line under its name: "Since 14:32 · 1.2 GB freed · any key wakes it"
+// (the date too when it fell asleep before today; unknown figures left out).
+std::string asleep_facts(const PaneItem& p, uint64_t now_s);
 // "37.5k / 200k (18.8%)", "37.5k", "" when nothing is known.
 std::string context_line(const AgentStats& a);
 Icon agent_icon(std::string_view agent);           // Icon::agent for known agents
@@ -135,7 +141,11 @@ private:
     Badge* ro_pill_ = nullptr;   // pane.read_only
     Box* exit_box_ = nullptr;
     Label* exit_label_ = nullptr;
-    Badge* asleep_pill_ = nullptr;
+    Box* asleep_ = nullptr;          // the sleeping agent's notice over the terminal
+    Label* asleep_title_ = nullptr;
+    Label* asleep_text_ = nullptr;
+    Button* asleep_wake_ = nullptr;
+    bool waking_ = false;            // Wake was pressed; the notice goes once the agent runs
     TerminalWidget* term_ = nullptr;
     bool focused_ = false, multi_ = false;
     TagColor color_;              // the pane's shown color: its header bar and focus frame
@@ -342,6 +352,8 @@ struct MainViewHooks {
     std::function<void(ResourceScope, Rect anchor, bool above)> show_resources;
     // The pane's context menu (full) or its agent items only (the sidebar's tab menu).
     std::function<std::vector<MenuItem>(PaneKey, bool full)> pane_menu_items;
+    // The Wake button of a pane whose agent sleeps (agents.hibernate): start it again.
+    std::function<void(PaneKey)> wake_agent;
 };
 
 class MainView final : public Widget, public ITerminalHost {

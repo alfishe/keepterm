@@ -44,6 +44,7 @@
 #ifdef KT_HAVE_RESOURCES
 #include "app/resource_sessions.h"
 #include "resources/cli.h"
+#include "resources/tree_memory.h"
 #endif
 #ifdef KT_HAVE_STORE
 #include <filesystem>
@@ -305,7 +306,12 @@ int main(int argc, char** argv) {
     }
     if (cmd == "--pty-run") return pty_run(argc, argv, 2);
     if (cmd == "--config") return kt::config::run_cli(argc, argv, 2);  // dump | check | path
-    if (cmd == "--session-host") return kt::session::host_main(argc, argv, 1);
+    if (cmd == "--session-host") {
+#ifdef KT_HAVE_RESOURCES
+        kt::session::set_tree_memory_probe(kt::resources::tree_memory);
+#endif
+        return kt::session::host_main(argc, argv, 1);
+    }
     if (cmd == "--session") return kt::session::cli_main(argc, argv, 1);
 #ifdef KT_HAVE_RESOURCES
     if (cmd == "--resources") return kt::resources::resources_cli(argc, argv, 2, kt::app::live_session_processes);

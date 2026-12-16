@@ -8,6 +8,7 @@ set(kt_res_sources
     ${kt_res_dir}/collector.cpp
     ${kt_res_dir}/procfs_parse.cpp
     ${kt_res_dir}/report.cpp
+    ${kt_res_dir}/tree_memory.cpp
     ${kt_res_dir}/cli.cpp)
 if(WIN32)
     list(APPEND kt_res_sources ${kt_res_dir}/source_win.cpp)

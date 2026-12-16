@@ -27,6 +27,7 @@
 #include "agents/session_files.h"
 #include "app/desktop.h"
 #include "app/clip_image.h"
+#include "app/font_sizes.h"
 #include "app/gui_input.h"
 #include "app/palette_controller.h"
 #include "app/pane_session.h"
@@ -682,6 +683,7 @@ public:
         drop_render();
         if (win_) win_->close();
         win_.reset();
+        sizes_.clear();
         if (set_ && fonts_) fonts_->release(set_);
     }
 
@@ -1092,8 +1094,14 @@ public:
         ps->clear_scrollback();
         return {};
     }
+    // Increase / Decrease / Reset Font Size: the terminal font of the project the window shows
+    // (scratch, the quick terminal), kept in the model and so in the state file.
     cmd::Status change_font_size(int delta) override {
-        set_font_size(delta == 0 ? default_pt_ : font_pt_ + static_cast<float>(delta));
+        const ws::WindowState* w = model().window(window_id_);
+        if (!w) return no("font size");
+        const float pt = next_font_pt(default_pt_, project_pt(w->shown), delta, kMinFontPt, kMaxFontPt);
+        if (auto r = model().set_font_delta(w->shown, static_cast<double>(pt - default_pt_)); !r) return no("font size");
+        apply_pane_fonts();
         return {};
     }
     cmd::Status scroll(cmd::ScrollTo to) override {
@@ -3645,10 +3653,31 @@ public:
         }
     }
 
+    // The keys of a UI window (settings, history): Increase / Decrease / Reset Font Size (the
+    // user's keys for them) zoom it; every other key is the window's own.
+    std::function<bool(const ui::KeyEvent&)> zoom_keys(const std::unique_ptr<UiWindowHost>& host) {
+        auto resolver = std::make_shared<cmd::KeymapResolver>(keymap_);
+        std::erase_if(zoom_resolvers_, [](const auto& w) { return w.expired(); });
+        zoom_resolvers_.push_back(resolver);
+        return [&host, resolver](const ui::KeyEvent& k) {
+            if (!host) return false;
+            cmd::KeyContext kc;
+            kc.bits = cmd::Ctx::Always | cmd::Ctx::Window | cmd::Ctx::Terminal;
+            cmd::ResolvedCommand rc;
+            const cmd::KeyResult r = resolver->resolve(k, kc, rc);
+            if (r == cmd::KeyResult::Command && rc.command && host->menu_command(rc.command->id)) return true;
+            if (r != cmd::KeyResult::Passthrough) resolver->reset();   // the window's own keys
+            return false;
+        };
+    }
+
     bool open_settings_window() {
         if (!source_ || !r_ || !win_) return false;
         UiWindowSpec spec;
         spec.title = u8"Settings";
+        spec.zoom = static_cast<float>(model().window_zoom("settings"));
+        spec.zoom_changed = [this](float z) { (void)model().set_window_zoom("settings", z); };
+        spec.keymap = zoom_keys(settings_win_);
         const platform::WindowPlacement pl = win_->placement();
         if (!pl.maximized && !pl.fullscreen) spec.center_over = pl.rect;
         spec.renderer = std::string(render::backend_name(r_->active()));
@@ -3871,6 +3900,10 @@ public:
         OutputViewerSpec spec;
         UiWindowSpec& w = spec.window;
         w.title = std::u8string(u8"Output — ") + std::u8string(name.begin(), name.end());
+        w.zoom = static_cast<float>(model().window_zoom("output"));
+        w.zoom_changed = [this, alive = std::weak_ptr<bool>(alive_)](float z) {
+            if (auto a = alive.lock(); a && *a) (void)model().set_window_zoom("output", z);
+        };
         w.size = platform::DipSize{1000, 720};
         w.min_size = platform::DipSize{480, 320};
         const platform::WindowPlacement pl = win_->placement();
@@ -3954,27 +3987,9 @@ public:
             (void)p_.clipboard().write_text(platform::Selection::clipboard, std::u8string(s.begin(), s.end()));
         };
         spec.closed = [this] { close_history_window(); };
-        // Increase / Decrease / Reset Font Size (the user's keys for them) zoom the window.
-        history_resolver_ = std::make_unique<cmd::KeymapResolver>(keymap_);
-        spec.keymap = [this](const ui::KeyEvent& k) {
-            if (!history_win_ || !history_resolver_) return false;
-            cmd::KeyContext kc;
-            kc.bits = cmd::Ctx::Always | cmd::Ctx::Window | cmd::Ctx::Terminal;
-            cmd::ResolvedCommand rc;
-            const cmd::KeyResult r = history_resolver_->resolve(k, kc, rc);
-            if (r == cmd::KeyResult::Command && rc.command) {
-                const std::string_view id = rc.command->id;
-                const int step = id == "terminal.font_bigger" ? 1 : id == "terminal.font_smaller" ? -1 : id == "terminal.font_reset" ? 0 : 2;
-                if (step != 2) {
-                    history_win_->step_zoom(step);
-                    return true;
-                }
-            }
-            if (r != cmd::KeyResult::Passthrough) history_resolver_->reset();   // the window's own keys
-            return false;
-        };
-        spec.zoom = history_zoom_;
-        spec.zoom_changed = [this](float z) { history_zoom_ = z; };
+        spec.keymap = zoom_keys(history_win_);
+        spec.zoom = static_cast<float>(model().window_zoom("history"));
+        spec.zoom_changed = [this](float z) { (void)model().set_window_zoom("history", z); };
         spec.focus_changed = [this, alive = alive_](bool focused) {
             if (!focused) return;
             if (history_ && history_->view()) history_->reload();
@@ -4493,6 +4508,9 @@ private:
         };
         hooks.show_resources = [this](ui::ResourceScope sc, ui::Rect anchor, bool above) { show_resources(sc, anchor, above); };
         hooks.pane_menu_items = [this](ui::PaneKey k, bool full) { return pane_menu_items(k, full); };
+        hooks.wake_agent = [this](ui::PaneKey k) {
+            send_pane_option(k, "agent.resume_now", "1", std::string(ui::tr("Waking the agent")));
+        };
         hooks.pane_focused = [this](ui::PaneKey) {
             if (resolver_) resolver_->reset();
         };
@@ -4591,8 +4609,8 @@ private:
             cfg_ = config::Config::load(opts_.gui.load_options());
         }
         for (const auto& d : cfg_.diagnostics()) log::warn("config", config::format(d));
-        default_pt_ = opts_.gui.font_pt ? *opts_.gui.font_pt : static_cast<float>(cfg_.font_size());
-        font_pt_ = std::clamp(default_pt_, kMinFontPt, kMaxFontPt);
+        default_pt_ = std::clamp(opts_.gui.font_pt ? *opts_.gui.font_pt : static_cast<float>(cfg_.font_size()), kMinFontPt,
+                                 kMaxFontPt);
         pad_dip_x_ = static_cast<float>(cfg_.window_padding_x());
         pad_dip_y_ = static_cast<float>(cfg_.window_padding_y());
         term_opts_.scrollback_lines = static_cast<uint32_t>(cfg_.terminal_scrollback_lines());
@@ -4616,9 +4634,10 @@ private:
         return rc;
     }
 
-    text::FontSpec font_spec() const {
+    text::FontSpec font_spec() const { return font_spec(default_pt_); }
+    text::FontSpec font_spec(float pt) const {
         text::FontSpec spec;
-        spec.size_pt = font_pt_;
+        spec.size_pt = pt;
         if (!cfg_.font_family().empty()) spec.families.push_back(cfg_.font_family());
         spec.fallback = cfg_.font_fallback();
         spec.line_height = static_cast<float>(cfg_.font_line_height());
@@ -4642,7 +4661,6 @@ private:
         bool fonts = false;
         if (d.contains(config::KeyId::font_size) && !opts_.gui.font_pt) {
             default_pt_ = std::clamp(static_cast<float>(c.font_size()), kMinFontPt, kMaxFontPt);
-            font_pt_ = default_pt_;
             fonts = true;
         }
         const bool families = d.contains(config::KeyId::font_family) || d.contains(config::KeyId::font_fallback);
@@ -4669,7 +4687,8 @@ private:
         apply_smooth_scroll();
         keymap_ = cmd::Keymap::from_config(c, cmd::current_os()).keymap;
         resolver_->set_keymap(keymap_);
-        if (history_resolver_) history_resolver_->set_keymap(keymap_);
+        for (const auto& w : zoom_resolvers_)
+            if (auto r = w.lock()) r->set_keymap(keymap_);
         if (owner()) core_.sync_hotkey(c, keymap_);
         if (palette_) palette_->reconfigure();
         apply_theme();
@@ -4774,27 +4793,44 @@ private:
     }
 
     // (Re)builds the terminal font set at the current size and scale.
+    // The font sets: set_ at font.size, and one per other size a project's panes use (the
+    // project's font_delta, app/font_sizes.h). A new scale, family or size builds them all again.
     bool load_font() {
         auto s = fonts_->font_set(font_spec(), files_, scale_, text::RenderMode::gray);
         if (!s) return fail("font", s.error());
         text::FontSet* old = set_;
         set_ = *s;
-        for (auto& [k, ps] : panes_) {
-            ps->set_scale(scale_);
-            ps->set_font_set(*set_, pad_dip_x_, pad_dip_y_);
-        }
+        sizes_.clear();
+        for (auto& [k, ps] : panes_) ps->set_scale(scale_);
+        apply_pane_fonts(true);
         if (old && old != set_) fonts_->release(old);
         if (uiw_) uiw_->invalidate_all();
         return true;
     }
 
-    void set_font_size(float pt) {
-        pt = std::clamp(pt, kMinFontPt, kMaxFontPt);
-        if (pt == font_pt_) return;
-        font_pt_ = pt;
-        if (!load_font()) return;
-        full_next_ = true;
-        win_->request_frame();
+    // The terminal font size of a project's panes: font.size plus the project's font_delta.
+    float project_pt(ws::ProjectId p) const { return font_pt_of(default_pt_, model().font_delta(p), kMinFontPt, kMaxFontPt); }
+    float pane_pt(ui::PaneKey k) const {
+        const auto id = adapter_ ? adapter_->pane_id(k) : std::nullopt;
+        const auto loc = id ? model().locate(*id) : std::nullopt;
+        return project_pt(loc ? loc->project : ws::kScratchProject);
+    }
+    // Gives every pane the font of its project's size; sets no pane uses any more go.
+    // `all`: every pane anew (the sets were built again).
+    void apply_pane_fonts(bool all = false) {
+        if (!set_) return;
+        bool changed = false;
+        for (auto& [k, ps] : panes_) {
+            const float pt = pane_pt(k);
+            if (!sizes_.assign(k, pt, all)) continue;
+            ps->set_font_set(sizes_.set_of(pt, default_pt_, *set_), pad_dip_x_, pad_dip_y_);
+            changed = true;
+        }
+        sizes_.prune([this](const ui::PaneKey& k) { return panes_.count(k) > 0; });
+        if (changed && win_) {
+            full_next_ = true;
+            win_->request_frame();
+        }
     }
 
     void drop_render() {
@@ -4868,6 +4904,7 @@ private:
                 monitor_->set_claimed(std::move(claimed));
             }
         }
+        apply_pane_fonts();   // a project's font size changed, a tab moved to another project
 #ifdef KT_HAVE_SESSIONS
         sync_history_meta(st);
 #endif
@@ -4997,8 +5034,11 @@ private:
             ui::show_dialog(*uiw_, std::move(d));
         };
         ev.copy_mode_changed = [this] { win_->request_frame(); };
-        auto ps = std::make_unique<PaneSession>(env_, k, *set_, *tex_, vo, term_opts_, std::move(ev));
-        ps->set_font_set(*set_, pad_dip_x_, pad_dip_y_);
+        const float pt = pane_pt(k);
+        text::FontSet& fs = sizes_.set_of(pt, default_pt_, *set_);
+        auto ps = std::make_unique<PaneSession>(env_, k, fs, *tex_, vo, term_opts_, std::move(ev));
+        ps->set_font_set(fs, pad_dip_x_, pad_dip_y_);
+        sizes_.assign(k, pt);
         theme::apply(ts_, ps->view(), ps->effective_colors());
         ps->set_cursor_defaults(ts_.cursor_shape, ts_.cursor_blink);
         return ps;
@@ -5733,7 +5773,7 @@ private:
     std::uint64_t frame_gen_ = 0;   // the last scheduled frame record (schedule_frame_record)
     bool edge_cursor_ = false;                                          // a panel edge's resize cursor is up                        // the quick terminal panel
     PaneEnv env_;
-    float font_pt_ = 12.0f, default_pt_ = 12.0f;
+    float default_pt_ = 12.0f;                                // font.size (or --font-size)
     float pad_dip_x_ = 6.0f, pad_dip_y_ = 4.0f;
     vt::TerminalOptions term_opts_;
 
@@ -5747,9 +5787,8 @@ private:
     std::unique_ptr<store::Catalog> settings_catalog_;
     // Session History: the window, its controller, what it remembers between openings.
     std::unique_ptr<HistoryController> history_;
-    std::unique_ptr<cmd::KeymapResolver> history_resolver_;   // its keys for the zoom
-    float history_zoom_ = 1.0f;                               // its zoom, for the next opening
     std::unique_ptr<UiWindowHost> history_win_;   // after history_: destroyed first
+    std::vector<std::weak_ptr<cmd::KeymapResolver>> zoom_resolvers_;   // zoom_keys' (follow keymap reloads)
     ui::WidgetId history_sheet_ = 0;               // shown over this window when a second one cannot open
     HistoryUiState history_state_;
 #ifdef KT_HAVE_SESSIONS
@@ -5788,7 +5827,21 @@ private:
     std::unique_ptr<text::FontSystem> fonts_;
     std::unique_ptr<text::IFontSource> source_;
     text::FontFiles files_;
-    text::FontSet* set_ = nullptr;
+    text::FontSet* set_ = nullptr;                            // at default_pt_
+    // The other sizes the panes use (a reference each) and the size of each pane.
+    FontSizes<text::FontSet, ui::PaneKey> sizes_{
+        [this](float pt) -> text::FontSet* {
+            auto s = fonts_ ? fonts_->font_set(font_spec(pt), files_, scale_, text::RenderMode::gray)
+                            : Result<text::FontSet*>(make_error(Errc::unavailable, "no font system"));
+            if (!s) {
+                log::warn("gui", "font at " + std::to_string(pt) + " pt: " + s.error().what);
+                return nullptr;
+            }
+            return *s;
+        },
+        [this](text::FontSet* s) {
+            if (fonts_) fonts_->release(s);
+        }};
     std::unique_ptr<view::AtlasTextures> tex_;
     bool full_next_ = true;
 

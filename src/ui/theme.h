@@ -59,6 +59,12 @@ struct Theme {
     FontRole large_title() const { return {20 * font_scale, true, false}; }
     FontRole mono_small() const { return {11 * font_scale, false, true}; }
 
+    // A surface that stands out from the content in both schemes (a HUD pill): near-black on a
+    // light theme, a lifted gray on a dark one; inverse_fg is the text on it.
+    Color inverse_surface() const;
+    Color inverse_fg() const;
+    Color inverse_fg_muted() const { return inverse_fg().with_alpha(0.68f); }
+
     // The palette color, the same in both schemes; fg_muted for none.
     Color tag(TagColor c) const { return c.none() ? fg_muted : Color::rgb(palette::rgb(c.index)); }
 

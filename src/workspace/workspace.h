@@ -18,6 +18,7 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <vector>
 
@@ -160,6 +161,16 @@ public:
     const ProjectWorkspace& quick_workspace() const { return s_.quick.workspace; }
     const std::map<std::string, RectFraction>& quick_frames() const { return s_.quick.frames; }
     void update_quick_frame(std::string monitor_key, RectFraction);
+
+    // ------------------------------------------------------------ font size and window zoom
+    // The terminal font size of a project's (scratch's, quick's) panes, in points above font.size;
+    // 0 = font.size. Limited to +-kMaxFontDelta. NotFound for an unknown workspace.
+    WsResult<void> set_font_delta(ProjectId, double delta);
+    double font_delta(ProjectId) const;   // 0 for an unknown workspace
+    // The content zoom of one of the app's other windows (settings, history, output), 1 = none.
+    // Limited to [kMinWindowZoom, kMaxWindowZoom].
+    WsResult<void> set_window_zoom(std::string kind, double zoom);
+    double window_zoom(std::string_view kind) const;
 
     // ------------------------------------------------------------ recent folders
     void note_folder(std::string path);

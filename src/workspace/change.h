@@ -21,6 +21,7 @@ enum class ChangeKind : std::uint16_t {
     WindowOpened, WindowClosed, WindowChanged,
     AttentionCountChanged,
     RecentFoldersChanged, QuickFrameChanged,
+    FontChanged /* a workspace's font_delta */, WindowZoomChanged,
 };
 
 // Bits of Change::fields for the *Changed kinds (and two flags of PaneRemoved).

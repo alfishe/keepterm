@@ -556,22 +556,9 @@ std::string ago_text(uint64_t unix_ms) {
     return b;
 }
 
-// The local time of day of `unix_ms` ("14:05"); with the date when it is not today.
+// The local time of `unix_ms` ("14:05"); with the date when it is not today.
 std::string time_of_day(uint64_t unix_ms) {
-    const std::time_t t = static_cast<std::time_t>(unix_ms / 1000);
-    const std::time_t now = std::time(nullptr);
-    std::tm tm{}, tn{};
-#ifdef _WIN32
-    localtime_s(&tm, &t);
-    localtime_s(&tn, &now);
-#else
-    localtime_r(&t, &tm);
-    localtime_r(&now, &tn);
-#endif
-    char b[32];
-    if (tm.tm_year == tn.tm_year && tm.tm_yday == tn.tm_yday) std::strftime(b, sizeof b, "%H:%M", &tm);
-    else std::strftime(b, sizeof b, "%b %d %H:%M", &tm);
-    return b;
+    return local_when(unix_ms / 1000, static_cast<uint64_t>(std::time(nullptr)));
 }
 
 // Limits older than this are shown dim: the agent has not answered for a while.

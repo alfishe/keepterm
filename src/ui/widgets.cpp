@@ -42,6 +42,8 @@ Color tone_color(const Theme& t, Tone tone) {
         case Tone::warning: return t.warning;
         case Tone::failure: return t.failure;
         case Tone::on_accent: return t.on_accent;
+        case Tone::inverse: return t.inverse_fg();
+        case Tone::inverse_muted: return t.inverse_fg_muted();
     }
     return t.fg;
 }
@@ -347,7 +349,7 @@ Size Button::intrinsic_size(Size) const {
         w = std::ceil(run_->width()) + 24;
     }
     if (icon_ != Icon::none) w += icon_size_ + (label_.empty() ? 0 : 6);
-    if (kind_ == Kind::primary || kind_ == Kind::secondary || kind_ == Kind::danger) w = std::max(w, 72.0f);
+    if (kind_ == Kind::primary || kind_ == Kind::secondary || kind_ == Kind::danger || kind_ == Kind::inverse) w = std::max(w, 72.0f);
     return {w, h};
 }
 
@@ -395,7 +397,7 @@ void Button::paint(PaintContext& p) const {
     const Rect b = local_bounds();
     const float h = hover_.value(), pr = press_.value();
     const float fade = enabled() ? 1.0f : 0.45f;
-    const float radius = kind_ == Kind::icon ? 5 : t.radius_control;
+    const float radius = kind_ == Kind::icon ? 5 : kind_ == Kind::inverse ? b.h / 2 : t.radius_control;
     Color fill{}, border{}, fg = t.fg;
     switch (kind_) {
         case Kind::primary:
@@ -407,6 +409,10 @@ void Button::paint(PaintContext& p) const {
             fill = over(Color::rgb(0xFFFFFF, 0.10f * h), t.failure);
             if (pr > 0) fill = over(Color::rgb(0x000000, 0.12f * pr), fill);
             fg = Color::rgb(0xFFFFFF);
+            break;
+        case Kind::inverse:
+            fill = over(t.inverse_surface().with_alpha(0.12f * h + 0.2f * pr), t.inverse_fg());
+            fg = t.inverse_surface();
             break;
         case Kind::secondary:
             fill = over(t.fg.with_alpha(0.05f * h + 0.07f * pr), t.surface_raised);

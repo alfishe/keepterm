@@ -1,6 +1,7 @@
 #include "workspace/workspace.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cassert>
 #include <set>
 
@@ -29,6 +30,8 @@ bool mergeable(ChangeKind k) {
         case ChangeKind::AttentionCountChanged:
         case ChangeKind::RecentFoldersChanged:
         case ChangeKind::QuickFrameChanged:
+        case ChangeKind::FontChanged:
+        case ChangeKind::WindowZoomChanged:
         case ChangeKind::ProjectsReordered:
         case ChangeKind::TabsReordered: return true;
         default: return false;
@@ -1449,6 +1452,46 @@ void Workspace::update_quick_frame(std::string monitor_key, RectFraction f) {
     Transaction tx(this);
     s_.quick.frames[std::move(monitor_key)] = f;
     emit(Change{ChangeKind::QuickFrameChanged, kQuickProject, {}, {}, {}, 0, true, {}});
+}
+
+// ------------------------------------------------------------------------------ font size and window zoom
+
+WsResult<void> Workspace::set_font_delta(ProjectId id, double delta) {
+    check_thread();
+    if (!std::isfinite(delta)) return ws_error(WsErrc::InvalidArgument, "the font size is not a number");
+    ProjectWorkspace* w = ws_mut(id);
+    if (!w) return ws_error(WsErrc::NotFound, "no such project");
+    delta = std::clamp(std::round(delta * 100) / 100, -kMaxFontDelta, kMaxFontDelta);
+    if (w->font_delta == delta) return {};
+    Transaction tx(this);
+    w->font_delta = delta;
+    emit(Change{ChangeKind::FontChanged, id, {}, {}, {}, 0, true, {}});
+    return {};
+}
+
+double Workspace::font_delta(ProjectId id) const {
+    const ProjectWorkspace* w = workspace_of(id);
+    return w ? w->font_delta : 0;
+}
+
+WsResult<void> Workspace::set_window_zoom(std::string kind, double zoom) {
+    check_thread();
+    if (!std::isfinite(zoom)) return ws_error(WsErrc::InvalidArgument, "the zoom is not a number");
+    if (kind.empty() || kind.size() > 32) return ws_error(WsErrc::InvalidArgument, "no such window kind");
+    zoom = std::clamp(std::round(zoom * 100) / 100, kMinWindowZoom, kMaxWindowZoom);
+    auto it = s_.window_zoom.find(kind);
+    if (zoom == 1.0 ? it == s_.window_zoom.end() : it != s_.window_zoom.end() && it->second == zoom) return {};
+    Transaction tx(this);
+    if (zoom == 1.0) s_.window_zoom.erase(it);
+    else s_.window_zoom[std::move(kind)] = zoom;
+    emit(Change{ChangeKind::WindowZoomChanged, {}, {}, {}, {}, 0, true, {}});
+    return {};
+}
+
+double Workspace::window_zoom(std::string_view kind) const {
+    for (const auto& [k, z] : s_.window_zoom)
+        if (k == kind) return z;
+    return 1.0;
 }
 
 // ------------------------------------------------------------------------------ recent folders
