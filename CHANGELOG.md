@@ -7,6 +7,12 @@ start a new empty `[Unreleased]`, and push the tag `vX.Y.Z`.
 
 ## [Unreleased]
 
+- **Fixed: a waking agent no longer locks the keyboard.** When a sleeping agent woke and Claude Code first asked
+  its own question ("resume from a summary?"), keepterm waited for its normal prompt and held every key for up to
+  ten minutes, then dropped them. Now the keys are held only while the agent starts: at most 3 s after it runs when it
+  is not ready, 10 s at most in any case. Keys typed while it slept never answer such a question; they are dropped and
+  you answer it yourself. `keepterm agent unblock` (also over MCP) ends a hold at once, and `keepterm agent wake`
+  wakes a pane's agent. A session host started by an older keepterm keeps the old behavior until its session ends.
 - **Tab switcher with previews (Ctrl+Tab):** hold Ctrl and press Tab to see the tabs in the order you used them,
   each as a card with its live terminal text in a small font (every pane where it sits in the tab; the newest lines
   at the bottom when they do not all fit), the tab's color, project, program and memory, and the moon of a sleeping

@@ -38,6 +38,10 @@ public:
     size_t count() const { return cards_.size(); }
     size_t selected() const { return selected_; }
     void set_selected(size_t i);
+    // The tabs changed while it shows (one closed, a pane split or closed, a title or the
+    // memory moved, the window resized): new cards. The selection stays on its tab while that
+    // tab is still there. False when nothing changed.
+    bool set_cards(std::vector<SwitcherCard> cards, Size area);
     // The cards that fit the window: the first one shown and how many.
     size_t first_shown() const { return first_; }
     size_t shown_count() const { return shown_; }

@@ -67,7 +67,10 @@ public:
 
     // The restore of one pane, blocking. Returns the outcome of the log line ("ready",
     // "not ready in time", "the user took over", ...). The line is logged (category agents).
-    std::string restore(const agents::AgentResume& record, std::string_view session_id);
+    // `started` is called once when, after the typed line, the agent's process runs in the
+    // foreground (before it says it is ready: it may first ask its user something).
+    std::string restore(const agents::AgentResume& record, std::string_view session_id,
+                        const std::function<void()>& started = {});
 
     // agents.hibernate: the process of `rec`'s agent when it runs in the foreground chain of `pi`,
     // can be resumed and says it waits for input; nullopt otherwise.

@@ -338,6 +338,14 @@ private:
     uint64_t asleep_since_ = 0;    // under mu_: Unix seconds the agent was ended
     uint64_t asleep_memory_ = 0;   // under mu_: what its process tree held then (bytes, 0 = unknown)
     std::atomic<bool> sleeping_{false};
+    // Input is never held for long: from a wake until the agent is ready (then the held keys go
+    // to it), kWakeAskGrace after its process runs when it is not ready by then, kWakeHoldMax at
+    // most (then the held keys are dropped and the keys go to the terminal again). SET_OPTION agent.release_input ends the
+    // hold and the wait for the agent at once (a stuck wake, from the CLI or MCP).
+    static constexpr std::chrono::seconds kWakeHoldMax{10};
+    static constexpr std::chrono::seconds kWakeAskGrace{3};
+    std::atomic<bool> wake_cancel_{false};
+    std::size_t release_held(bool deliver, std::string_view why);
     std::atomic<bool> wake_now_{false};
     std::atomic<bool> hibernate_now_{false};
     std::atomic<uint32_t> hibernations_{0};
@@ -1248,7 +1256,7 @@ void Host::make_keeper() {
         return true;
     };
     pane.last_input_ns = [this] { return last_input_ns_.load(); };
-    pane.cancelled = [this] { return stopping_.load() || ended_; };
+    pane.cancelled = [this] { return stopping_.load() || ended_ || wake_cancel_.load(); };
     keeper_ = std::make_unique<AgentKeeper>(o_.agents, std::move(pane));
     context_ = std::make_unique<AgentContextKeeper>(o_.agents);
     context_->set_private(o_.private_pane);
@@ -1314,6 +1322,7 @@ void Host::agents_loop() {
                 rec = agent_record_from_json(record_.agent);
             }
             // The restore steps of a respawn: wait for an idle shell, type the line, watch.
+            wake_cancel_ = false;
             if (rec) (void)keeper_->restore(*rec, o_.id.str());
         }
         if (wake_now_.exchange(false) && sleeping_) wake_agent();
@@ -1435,14 +1444,77 @@ bool Host::hibernate_agent(const char* why, bool& said) {
     return true;
 }
 
+std::size_t Host::release_held(bool deliver, std::string_view why) {
+    std::size_t n = 0;
+    std::optional<agents::AgentResume> rec;
+    {
+        std::lock_guard hl(hold_mu_);
+        if (!sleeping_) return 0;
+        n = held_.size();
+        if (n && deliver) {
+            last_input_ns_ = static_cast<uint64_t>(
+                std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now().time_since_epoch()).count());
+            push_input(std::as_bytes(std::span(held_.data(), held_.size())), true);
+        }
+        held_.clear();
+        sleeping_ = false;   // a reader that saw it set waits on hold_mu_ and sends its keys after
+    }
+    {
+        std::lock_guard lk(mu_);
+        rec = asleep_;
+        asleep_.reset();
+        asleep_shown_ = false;
+    }
+    const std::string who = rec ? rec->agent + " " + rec->session_id : std::string("the agent");
+    log::info("agents", "agent wake: " + who + " in " + o_.id.str() + ": input released (" + std::string(why) + "), " +
+                            std::to_string(n) + " held bytes " + (deliver ? "sent to it" : "dropped"));
+    return n;
+}
+
 void Host::wake_agent() {
     std::optional<agents::AgentResume> rec;
     {
         std::lock_guard lk(mu_);
         rec = asleep_;
     }
+    wake_cancel_ = false;
     std::string outcome = "nothing asleep";
-    if (rec) outcome = keeper_->restore(*rec, o_.id.str());
+    if (rec) {
+        // The hold ends kWakeAskGrace after the agent runs when it is not ready by then (it asks
+        // its user something first, as Claude Code does for a long session: the held keys,
+        // typed blind, must not answer that), and after kWakeHoldMax whatever happens. A ready
+        // agent gets the held keys (the end of this function).
+        std::mutex gm;
+        std::condition_variable gcv;
+        bool done = false;
+        std::optional<Clock::time_point> ran;
+        std::thread guard([&] {
+            const auto deadline = Clock::now() + kWakeHoldMax;
+            std::unique_lock gl(gm);
+            for (;;) {
+                const auto until = ran ? std::min(deadline, *ran + kWakeAskGrace) : deadline;
+                if (gcv.wait_until(gl, until, [&] { return done; })) return;
+                if (Clock::now() < until) continue;   // `ran` was set: a new deadline
+                (void)release_held(false, ran && Clock::now() < deadline
+                                              ? "the agent runs but asks something first"
+                                              : "the agent was not ready in " + std::to_string(kWakeHoldMax.count()) + " s");
+                return;
+            }
+        });
+        outcome = keeper_->restore(*rec, o_.id.str(), [&] {
+            {
+                std::lock_guard gl(gm);
+                ran = Clock::now();
+            }
+            gcv.notify_all();
+        });
+        {
+            std::lock_guard gl(gm);
+            done = true;
+        }
+        gcv.notify_all();
+        guard.join();
+    }
     const bool up = outcome == "ready" || outcome == "already running";
     std::size_t dropped = 0;
     {
@@ -1736,6 +1808,14 @@ void Host::client_reader(std::shared_ptr<Client> c) {
                 if (so.key == "agent.resume_now") {
                     if (sleeping_) wake_now_ = true;
                     else resume_now_ = true;
+                    wake_agents();
+                    break;
+                }
+                // A wake that holds the keys (an agent that asks its user something first, a
+                // shell that is slow to start it): the keys go to the terminal again now.
+                if (so.key == "agent.release_input") {
+                    wake_cancel_ = true;
+                    (void)release_held(false, "asked for");
                     wake_agents();
                     break;
                 }

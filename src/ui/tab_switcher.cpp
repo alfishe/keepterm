@@ -106,6 +106,45 @@ void TabSwitcher::set_selected(size_t i) {
     invalidate_paint();
 }
 
+namespace {
+
+bool same_layout(const SwitcherCard& a, const SwitcherCard& b) {
+    if (a.tab != b.tab || a.panes.size() != b.panes.size()) return false;
+    for (size_t i = 0; i < a.panes.size(); ++i) {
+        const Rect& x = a.panes[i].r;
+        const Rect& y = b.panes[i].r;
+        if (a.panes[i].pane != b.panes[i].pane || x.x != y.x || x.y != y.y || x.w != y.w || x.h != y.h) return false;
+    }
+    return true;
+}
+
+}  // namespace
+
+bool TabSwitcher::set_cards(std::vector<SwitcherCard> cards, Size area) {
+    if (!(area.w > 0 && area.h > 0)) area = area_;
+    bool layout = cards.size() != cards_.size() || area.w != area_.w || area.h != area_.h;
+    bool text = false;
+    for (size_t i = 0; !layout && i < cards.size(); ++i) {
+        layout = !same_layout(cards[i], cards_[i]);
+        text = text || cards[i].title != cards_[i].title || cards[i].detail != cards_[i].detail ||
+               cards[i].color != cards_[i].color || cards[i].asleep != cards_[i].asleep;
+    }
+    if (!layout && !text) return false;
+    const TabKey sel = selected_ < cards_.size() ? cards_[selected_].tab : 0;
+    size_t next = cards.empty() ? 0 : std::min(selected_, cards.size() - 1);
+    for (size_t i = 0; i < cards.size(); ++i)
+        if (cards[i].tab == sel) next = i;
+    cards_ = std::move(cards);
+    area_ = area;
+    selected_ = next;
+    if (layout) {
+        fit(window_w_);
+        invalidate_layout();
+    }
+    invalidate_paint();
+    return true;
+}
+
 Size TabSwitcher::measure(const Constraints& c) {
     fit(std::isfinite(c.max_w) ? c.max_w + 2 * kWindowMargin : 1200);
     const float w = static_cast<float>(shown_) * card_w_ + static_cast<float>(shown_ ? shown_ - 1 : 0) * kGap + 2 * kPad;

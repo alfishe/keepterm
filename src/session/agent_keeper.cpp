@@ -116,7 +116,8 @@ bool AgentKeeper::wait_until(std::chrono::milliseconds timeout, std::chrono::mil
     }
 }
 
-std::string AgentKeeper::restore(const agents::AgentResume& rec, std::string_view session_id) {
+std::string AgentKeeper::restore(const agents::AgentResume& rec, std::string_view session_id,
+                                 const std::function<void()>& started) {
     std::shared_ptr<agents::AgentRegistry> reg;
     double scale = 1.0;
     bool skip = false;
@@ -190,11 +191,19 @@ std::string AgentKeeper::restore(const agents::AgentResume& rec, std::string_vie
     // Step 13: ready.
     const auto ready_timeout = std::chrono::milliseconds(static_cast<int64_t>(
         static_cast<double>(std::chrono::duration_cast<std::chrono::milliseconds>(d->ready_timeout).count()) * scale));
+    bool told = false;
     const bool ready = wait_until(ready_timeout, timings_.ready_poll, [&] {
         if (!refresh()) return false;
         const auto facts = facts_of(*pi);
+        if (!told && started) {
+            if (auto m = agents::recognize_chain(facts, *reg); m && m->agent->id == rec.agent) {
+                told = true;
+                started();
+            }
+        }
         return agents::agent_is_ready(facts, rec.agent, pi->cwd, *reg);
     });
+    if (!told && started && ready) started();
     if (!ready) return done(pane_.cancelled() ? "the terminal is not live" : "not ready in time");
     // Step 14: settle after ready (Qoder).
     if (d->post_ready_settle.count() > 0) pane_.sleep(std::chrono::duration_cast<std::chrono::milliseconds>(d->post_ready_settle));

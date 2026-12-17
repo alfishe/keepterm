@@ -1047,13 +1047,36 @@ public:
         if (!sw_.overlay || !uiw_) return;
         sw_.refresh_timer = uiw_->add_timer(std::chrono::milliseconds(250), [this] {
             sw_.refresh_timer = 0;
+            if (!sync_switcher_cards()) return;   // ended: too few tabs left
             if (win_) win_->request_frame();
             refresh_switcher();
         });
     }
 
+    // The cards follow the tabs while they show: a tab closed or split, the window resized.
+    // False when the switch ended (fewer than two tabs left).
+    bool sync_switcher_cards() {
+        if (!sw_.view || !adapter_ || !mv_) return sw_.open;
+        const ui::Rect area = mv_->terminal_area();
+        const uint64_t now_s = static_cast<uint64_t>(
+            std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count());
+        std::vector<ui::SwitcherCard> cards = ui::switcher_cards(*adapter_, sw_.order, {area.w, area.h}, now_s);
+        if (cards.size() < 2) {
+            end_switcher();
+            return false;
+        }
+        std::vector<ui::TabKey> order;
+        for (const auto& c : cards) order.push_back(c.tab);
+        if (!sw_.view->set_cards(std::move(cards), {area.w, area.h})) return true;
+        sw_.order = std::move(order);
+        sw_.keys.count = sw_.order.size();
+        sw_.keys.selected = sw_.view->selected();
+        return true;
+    }
+
     void commit_switcher() {
         if (!sw_.open) return;
+        if (sw_.view && !sync_switcher_cards()) return;   // the cards first: a tab may have gone
         const ui::TabKey tab = sw_.keys.selected < sw_.order.size() ? sw_.order[sw_.keys.selected] : 0;
         end_switcher();
         if (!tab || !adapter_) return;
@@ -1548,7 +1571,7 @@ public:
                                           "project.select", "project.rename",    "project.color",  "project.remove", "tab.list",
                                           "tab.new",       "tab.select",         "tab.move",       "tab.move_to_project", "tab.rename", "tab.color",
                                           "tab.close",     "window.list",        "window.focus",   "window.new",     "window.close",   "quick_terminal.toggle", "quick_terminal.show", "quick_terminal.hide", "quick_terminal.status", "session.kill",   "agent.list",
-                                          "agent.forget",  "layout.save",        "layout.apply",   "app.exit",       "app.restart",
+                                          "agent.forget",  "agent.wake", "agent.unblock", "layout.save",        "layout.apply",   "app.exit",       "app.restart",
                                           "command.run"}};
         auto s = control::Server::start(*ep, std::move(info), [core = &core_](const session::json::Value& req) {
             // On the UI thread, by the key window; the connection waits (and gives up when the
@@ -2524,6 +2547,15 @@ public:
             }
             CJ d = CJ::object();
             d.set("agents", std::move(list));
+            return control::ok_response(id, std::move(d));
+        }
+        if (cmd_name == "agent.wake" || cmd_name == "agent.unblock") {
+            auto pid = ctl_target_pane(args, why);
+            if (!pid) return fail();
+            send_pane_option(WorkspaceAdapter::key(*pid), cmd_name == "agent.wake" ? "agent.resume_now" : "agent.release_input",
+                             "1", {});
+            CJ d = CJ::object();
+            d.set("pane", cs(pid->to_string()));
             return control::ok_response(id, std::move(d));
         }
         if (cmd_name == "agent.forget") {
