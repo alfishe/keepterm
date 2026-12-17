@@ -123,6 +123,10 @@ public:
     const InputModes& input_modes() const { return modes_; }
     GridSize size() const { return size_; }
     std::u8string cursor_row_text(std::size_t max_bytes = 512) const;
+    // True when text written now starts a line of its own: the cursor is at the left edge of a
+    // blank row the row above does not wrap into. A row ended by "\r" alone (its "\n" not
+    // there yet) or a cursor waiting to wrap is not a line start.
+    bool at_line_start() const;
 
     // The frame publisher. The first call attaches it; until then publish() is a no-op (host).
     FramePublisher& frames();

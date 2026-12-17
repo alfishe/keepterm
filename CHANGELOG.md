@@ -7,6 +7,9 @@ start a new empty `[Unreleased]`, and push the tag `vX.Y.Z`.
 
 ## [Unreleased]
 
+- **Fixed: the "restored from" line no longer overwrites the last line of a restored pane.** When a session ended
+  while its last line was ended by a carriage return alone (a program that redraws its line, or a crash between the
+  two halves of a line end), the restore wrote its separator over that line, and Session History joined the two.
 - **Fixed: a waking agent no longer locks the keyboard.** When a sleeping agent woke and Claude Code first asked
   its own question ("resume from a summary?"), keepterm waited for its normal prompt and held every key for up to
   ten minutes, then dropped them. Now the keys are held only while the agent starts: at most 3 s after it runs when it

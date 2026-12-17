@@ -607,7 +607,7 @@ Result<void> Host::setup() {
         if (journal_) journal_->set_size(o_.size.cols, o_.size.rows);
     }
     if (!separator.empty()) {
-        if (term_->cursor().col != 0) separator = "\r\n" + separator;
+        if (!term_->at_line_start()) separator = "\r\n" + separator;
         const uint64_t seq = term_->stream_offset();
         term_->feed(separator);
         journal_append(journal::Kind::Output, seq, std::as_bytes(std::span(separator.data(), separator.size())));

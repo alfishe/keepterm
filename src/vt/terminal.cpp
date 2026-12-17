@@ -214,6 +214,16 @@ int Terminal::ansi_mode(uint16_t mode) const {
     }
 }
 
+bool Terminal::at_line_start() const {
+    if (x_ != 0 || pending_wrap_) return false;
+    if (y_ > 0 && (active_->flags(static_cast<uint16_t>(y_ - 1u)) & kRowWrapped)) return false;
+    const auto r = active_->row(y_);
+    for (uint16_t x = 0; x < cols(); ++x) {
+        if (!r[x].is_blank()) return false;
+    }
+    return true;
+}
+
 std::u8string Terminal::cursor_row_text(std::size_t max_bytes) const {
     std::u8string out;
     const auto r = active_->row(y_);
