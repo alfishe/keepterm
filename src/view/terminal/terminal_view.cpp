@@ -234,6 +234,11 @@ void TerminalView::scroll_by(int32_t rows) {
 
 void TerminalView::invalidate() { invalid_ = true; }
 
+void TerminalView::absorb(const vt::Frame& frame) {
+    retain(frame);
+    invalid_ = true;   // the row caches did not see this frame's damage
+}
+
 // ---------------------------------------------------------------- geometry
 
 CellHit TerminalView::hit(float x, float y) const {

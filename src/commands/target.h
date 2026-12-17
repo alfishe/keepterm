@@ -45,6 +45,7 @@ struct TargetState {
     bool quick_terminal = false;     // the quick terminal is the key window
     std::uint32_t project_count = 0;
     std::uint32_t tab_count = 1;     // tabs of the shown workspace
+    std::uint32_t window_tab_count = 1;   // tabs the window can show (every project; the quick window: its own)
     std::uint32_t tab_index = 1;     // 1-based active tab, 0 = none
     std::uint32_t pane_count = 1;    // panes of the active tab
     bool zoomed = false;
@@ -83,6 +84,9 @@ public:
     virtual Status begin_rename_tab() { return no("rename tab"); }
     virtual Status select_tab_relative(int delta, bool across_projects) { (void)delta; (void)across_projects; return no("tab cycling"); }
     virtual Status select_recent_tab() { return no("recent tab"); }
+    // Recent Tab pressed with its modifier held: the view opens the tab switcher, which switches
+    // when the modifier is released. Not available (headless, palette, CLI): select_recent_tab.
+    virtual Status begin_tab_switcher() { return no("tab switcher"); }
     virtual Status select_tab_index(std::uint32_t index) { (void)index; return no("tab selection"); }   // 1-based
     virtual Status move_tab(int delta) { (void)delta; return no("tab reorder"); }
     virtual Status move_tab_to_project(std::string_view project_id) { (void)project_id; return no("move tab"); }

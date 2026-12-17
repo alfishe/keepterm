@@ -35,6 +35,9 @@ struct PaneEnv {
     std::function<void()> consume_key;   // the platform window's consume_key()
     std::function<bool()> copy_on_select;   // terminal.copy_on_select, read at each mouse selection
     float scale = 1;
+    // The font of pane thumbnails (the tab switcher), made by the window on first use; nullptr
+    // when it cannot be made.
+    std::function<text::FontSet*()> thumbnail_font;
 };
 
 // Pane events, delivered on the UI thread.
@@ -163,6 +166,8 @@ public:
     std::string hover_link() const override { return hover_url_; }
     ui::ScrollMetrics scroll_metrics() const override;
     void scroll_to_offset(uint32_t rows_up) override;
+    bool paint_thumbnail(render::DrawList& out, render::IRect px) override;
+    void drop_thumbnail() override;
     // The text of the screen (`scrollback`: plus the scrollback), the last `max_lines` lines
     // above the empty rows at the bottom (0 = no limit), trailing blanks trimmed, soft wraps joined. For `keepterm pane dump`.
     std::string dump_text(bool scrollback, std::size_t max_lines) const;
@@ -220,6 +225,12 @@ private:
     PaneEvents events_;
     vt::TerminalOptions term_opts_;
     std::unique_ptr<view::TerminalView> tv_;
+    view::AtlasTextures& tex_;
+    // The tab switcher's thumbnail: a second view of the same frames in the thumbnail font.
+    std::unique_ptr<view::TerminalView> thumb_;
+    text::FontSet* thumb_font_ = nullptr;
+    uint64_t thumb_seq_ = ~uint64_t{0};
+    render::IRect thumb_px_{};
     render::IRect bounds_{0, 0, 0, 0};
     bool focused_ = false;
     bool full_next_ = true;

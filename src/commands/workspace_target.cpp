@@ -74,6 +74,15 @@ TargetState WorkspaceTarget::state() const {
     const ws::ProjectWorkspace* pw = ws_.workspace_of(w->shown);
     const ws::Tab* t = tab();
     s.tab_count = pw ? static_cast<std::uint32_t>(pw->tabs.size()) : 0;
+    if (w->quick) {
+        s.window_tab_count = s.tab_count;
+    } else {
+        std::size_t n = 0;
+        for (const auto& p : ws_.projects())
+            if (const ws::ProjectWorkspace* x = ws_.workspace_of(p.id)) n += x->tabs.size();
+        if (const ws::ProjectWorkspace* x = ws_.workspace_of(ws::kScratchProject)) n += x->tabs.size();
+        s.window_tab_count = static_cast<std::uint32_t>(n);
+    }
     s.tab_index = pw && t ? static_cast<std::uint32_t>(index_of(*pw, t->id) + 1) : 0;
     s.pane_count = t ? static_cast<std::uint32_t>(t->tree.size()) : 0;
     s.zoomed = t && t->zoomed.has_value();
@@ -130,6 +139,13 @@ Status WorkspaceTarget::select_tab_relative(int delta, bool across_projects) {
         return done(ws_.select_tab(window_, target.id));
     }
     return {};
+}
+
+// Back to the tab this window showed before (Ctrl+Tab tapped, or from the palette).
+Status WorkspaceTarget::select_recent_tab() {
+    const std::vector<ws::TabId> order = ws_.recent_order(window_);
+    if (order.size() < 2) return none("No other tab");
+    return activate_tab(order[1].to_string());
 }
 
 Status WorkspaceTarget::select_tab_index(std::uint32_t index) {

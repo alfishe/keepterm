@@ -293,6 +293,17 @@ constexpr uint64_t kDevLCtrl = 0x0001, kDevLShift = 0x0002, kDevRShift = 0x0004,
                    kDevRCmd = 0x0010, kDevLAlt = 0x0020, kDevRAlt = 0x0040, kDevRCtrl = 0x2000;
 }  // namespace
 
+int modifier_changes(uint16_t before, uint16_t after, ModifierChange out[8]) {
+    static constexpr Key kKeys[] = {Key::left_shift, Key::right_shift, Key::left_ctrl,  Key::right_ctrl,
+                                    Key::left_alt,   Key::right_alt,   Key::left_super, Key::right_super};
+    int n = 0;
+    for (Key k : kKeys) {
+        const uint16_t bit = side_mod_of(k);
+        if ((before ^ after) & bit) out[n++] = ModifierChange{k, (after & bit) != 0};
+    }
+    return n;
+}
+
 uint16_t mods_from_mac_flags(uint64_t f) {
     uint16_t m = 0;
     if (f & kMacShift) m |= mod_shift;

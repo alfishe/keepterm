@@ -64,6 +64,11 @@ Availability need_tabs(const CommandContext& c) {
     if (!s.has_window) return off("No keepterm window is open", false);
     return s.tab_count > 1 ? Availability{} : off("There is only one tab", false);
 }
+Availability need_other_tab(const CommandContext& c) {
+    const auto s = c.target.state();
+    if (!s.has_window) return off("No keepterm window is open", false);
+    return s.window_tab_count > 1 ? Availability{} : off("There is only one tab", false);
+}
 Availability need_project(const CommandContext& c) {
     const auto s = c.target.state();
     if (!s.has_window) return off("No keepterm window is open", false);
@@ -226,8 +231,11 @@ void add_tabs(CommandRegistry& r) {
     cycle("tab.previous_in_project", "Previous Tab in Project", "The previous tab of this project", -1, false);
     {
         Command c = make("tab.recent", "Recent Tab", "Back to the tab you used before", Category::Tabs, kWin,
-                         h([](ICommandTarget& t, CommandContext&) { return t.select_recent_tab(); }));
-        c.availability = need_tabs;
+                         h([](ICommandTarget& t, CommandContext& ctx) {
+                             if (ctx.source == InvokeSource::Keymap && t.begin_tab_switcher()) return Status{};
+                             return t.select_recent_tab();
+                         }));
+        c.availability = need_other_tab;
         r.add(std::move(c));
     }
     {

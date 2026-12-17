@@ -7,6 +7,16 @@ start a new empty `[Unreleased]`, and push the tag `vX.Y.Z`.
 
 ## [Unreleased]
 
+- **Tab switcher with previews (Ctrl+Tab):** hold Ctrl and press Tab to see the tabs in the order you used them,
+  each as a card with its live terminal text in a small font (every pane where it sits in the tab; the newest lines
+  at the bottom when they do not all fit), the tab's color, project, program and memory, and the moon of a sleeping
+  agent. Tab and Shift+Tab (or the arrows, or the mouse) move the selection; letting go of Ctrl switches, Enter
+  switches at once, Esc stays. A quick Ctrl+Tab still flips to the previous tab without showing anything.
+  `tabs.previews = false` turns the cards off; `tabs.recent_limit` caps how many tabs it lists. Recent Tab now
+  follows the tabs across projects (before, it did not switch at all).
+- **Fixed (macOS):** Ctrl+Tab and Ctrl+Shift+Tab never reached keepterm (AppKit used them for moving focus between
+  controls), so key bindings on them did nothing. A modifier released through an event another program posted
+  (System Events, remote control tools) was lost as well.
 - **Replace Project Path with Current Directory** works: the palette command makes the focused pane's folder the
   project's folder (the name, tabs and sessions stay). Before, it only said it was not available.
 - **Font size per project, kept:** Increase / Decrease / Reset Font Size change the terminal font of the project the

@@ -141,6 +141,7 @@ void Workspace::tx_close(bool deliver) {
         batch_.clear();
         return;
     }
+    note_recent_tabs();
     update_attention_count();
     std::vector<Change> batch = dedupe(std::move(batch_));
     batch_.clear();
@@ -166,6 +167,47 @@ void Workspace::tx_close(bool deliver) {
         }
     }
     delivering_ = false;
+}
+
+// Each window's active tab goes to the front of its recent list; tabs that are gone leave it.
+void Workspace::note_recent_tabs() {
+    for (WindowState& w : s_.windows) {
+        auto& r = w.recent_tabs;
+        r.erase(std::remove_if(r.begin(), r.end(), [&](TabId t) { return tab(t) == nullptr; }), r.end());
+        if (!w.active_tab || !tab(*w.active_tab)) continue;
+        if (!r.empty() && r.front() == *w.active_tab) continue;
+        r.erase(std::remove(r.begin(), r.end(), *w.active_tab), r.end());
+        r.insert(r.begin(), *w.active_tab);
+        if (r.size() > kMaxRecentTabs) r.resize(kMaxRecentTabs);
+    }
+}
+
+std::vector<TabId> Workspace::recent_order(WindowId wid) const {
+    std::vector<TabId> out;
+    const WindowState* w = window(wid);
+    if (!w) return out;
+    const auto add = [&](TabId t) {
+        if (std::find(out.begin(), out.end(), t) == out.end()) out.push_back(t);
+    };
+    const auto add_all = [&](ProjectId p) {
+        if (const ProjectWorkspace* pw = workspace_of(p))
+            for (const Tab& t : pw->tabs) add(t.id);
+    };
+    const auto mine = [&](TabId t) {
+        const auto loc = locate_tab(t);
+        return loc && (loc->project == kQuickProject) == w->quick;
+    };
+    if (w->active_tab && mine(*w->active_tab)) add(*w->active_tab);
+    for (TabId t : w->recent_tabs)
+        if (mine(t)) add(t);
+    if (w->quick) {
+        add_all(kQuickProject);
+        return out;
+    }
+    add_all(w->shown);
+    for (const Project& p : s_.projects) add_all(p.id);
+    add_all(kScratchProject);
+    return out;
 }
 
 void Workspace::emit(Change c) {

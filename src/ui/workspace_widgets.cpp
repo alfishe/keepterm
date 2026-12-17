@@ -1948,6 +1948,8 @@ bool MainView::over_sidebar(Vec2 p) const {
     return sidebar_ && sidebar_on_ && sidebar_->visible() && sidebar_->bounds_in_window().contains(p);
 }
 
+Rect MainView::terminal_area() const { return split_ ? split_->bounds_in_window() : Rect{}; }
+
 PaneKey MainView::focused_pane() const {
     const TabItem* t = view_.snapshot().shown_tab();
     return t ? t->focused : 0;

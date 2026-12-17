@@ -209,6 +209,11 @@ public:
     bool redraw(render::DrawList& out, BuildResult& result, const ScrollbackSource* scrollback = nullptr);
     // Forces a full rebuild on the next build() (font or DPI change, backend switch).
     void invalidate();
+    // Takes a frame without drawing it (a pane that is not on screen, for its thumbnail): the
+    // kept copy follows it and the next build draws everything again.
+    void absorb(const vt::Frame&);
+    // The last frame built or absorbed (nullptr before the first); valid until the next one.
+    const vt::Frame* kept_frame() const { return kept_.valid ? &kept_.frame : nullptr; }
 
     // Geometry.
     CellHit hit(float x, float y) const;

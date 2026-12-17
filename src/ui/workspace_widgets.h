@@ -375,6 +375,8 @@ public:
     void focus_active_pane();
     TerminalWidget* terminal_widget(PaneKey) const;
     PaneKey focused_pane() const;
+    // Where the shown tab's panes are laid out (window DIP).
+    Rect terminal_area() const;
     // Drop targets: the visible pane under a window point (0 = none), or the sidebar.
     PaneKey pane_at(Vec2 window_pos) const;
     bool over_sidebar(Vec2 window_pos) const;

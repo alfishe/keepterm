@@ -26,6 +26,15 @@ uint16_t update_side_mods(uint16_t sides, Key key, bool pressed);
 // Generic bits (mod_shift, mod_ctrl, mod_alt, mod_super) implied by side bits.
 uint16_t generic_from_sides(uint16_t sides);
 
+// The modifier keys that went down or up between two sets of mods (side bits), in a fixed order.
+// macOS flagsChanged events posted by other programs (System Events, remote control tools) can
+// carry a key code that is no modifier key; the flags still say what changed.
+struct ModifierChange {
+    Key  key = Key::unknown;
+    bool down = false;
+};
+int modifier_changes(uint16_t before, uint16_t after, ModifierChange out[8]);
+
 // NSEvent.modifierFlags, including the device-dependent NX_DEVICE* bits for left/right.
 // AppKit has no AltGr: Option stays mod_alt.
 uint16_t mods_from_mac_flags(uint64_t flags);

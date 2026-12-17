@@ -23,7 +23,7 @@ std::string_view as_chars(std::u8string_view s) { return {reinterpret_cast<const
 
 PaneSession::PaneSession(PaneEnv& env, ui::PaneKey key, text::FontSet& font, view::AtlasTextures& tex, view::ViewOptions vo,
                          vt::TerminalOptions to, PaneEvents events)
-    : env_(env), key_(key), events_(std::move(events)), term_opts_(to) {
+    : env_(env), key_(key), events_(std::move(events)), term_opts_(to), tex_(tex) {
     tv_ = std::make_unique<view::TerminalView>(font, tex, vo);
     tv_->set_focused(false);
     const text::CellMetrics& m = font.metrics();
@@ -323,6 +323,82 @@ void PaneSession::paint(render::DrawList& out, bool full, std::vector<render::IR
         damage.insert(damage.end(), br.damage.begin(), br.damage.end());
     }
     full_next_ = false;
+}
+
+namespace {
+// The last row of a frame that holds anything (a character, a colored cell, the cursor).
+int32_t last_used_row(const vt::Frame& f) {
+    int32_t last = f.cursor.visible ? static_cast<int32_t>(f.cursor.row) : -1;
+    for (int32_t r = static_cast<int32_t>(f.rows.size()) - 1; r > last; --r) {
+        for (const vt::Cell& c : f.rows[static_cast<size_t>(r)].cells) {
+            if ((c.cp() != 0 && c.cp() != U' ') || c.style != 0) return r;
+        }
+    }
+    return last;
+}
+}  // namespace
+
+bool PaneSession::paint_thumbnail(render::DrawList& out, render::IRect px) {
+    if (px.w <= 0 || px.h <= 0) return false;
+    const uint32_t bg = view::render_color(tv_->options().theme.background);
+    out.quad(render::solid_quad(static_cast<float>(px.x), static_cast<float>(px.y), static_cast<float>(px.w),
+                                static_cast<float>(px.h), bg));
+    text::FontSet* font = env_.thumbnail_font ? env_.thumbnail_font() : nullptr;
+    if (!font) return false;
+    {
+        // A pane that is not on screen does not take its frames: take the newest one here, so the
+        // thumbnail is current. The pane's own view draws everything at its next build.
+        std::lock_guard lk(term_mu_);
+        if (term_) {
+            vt::FramePublisher& frames = term_->frames();
+            if (const vt::Frame* f = frames.acquire()) {
+                tv_->absorb(*f);
+                frames.release(f);
+            }
+        }
+    }
+    const vt::Frame* f = tv_->kept_frame();
+    if (!f) return false;
+    if (!thumb_ || font != thumb_font_) {
+        view::ViewOptions vo = tv_->options();
+        vo.smooth_scroll = false;
+        thumb_ = std::make_unique<view::TerminalView>(*font, tex_, vo);
+        thumb_->set_focused(false);
+        thumb_->set_cursor_blink_hidden(true);
+        thumb_font_ = font;
+        thumb_seq_ = ~uint64_t{0};
+    }
+    const bool changed = f->seq != thumb_seq_ || !(px == thumb_px_);
+    if (changed) {
+        // The rows that hold anything; when they do not fit, the last of them at the bottom.
+        const text::CellMetrics& m = thumb_->metrics();
+        const int32_t pad = std::max(2, static_cast<int32_t>(std::lround(3 * env_.scale)));
+        const int32_t used = last_used_row(*f) + 1;
+        const int32_t grid_h = f->size.rows * m.cell_h;
+        int32_t y = px.y + pad;
+        if (used * m.cell_h > px.h - 2 * pad) y = px.y + px.h - pad - used * m.cell_h;
+        thumb_->set_padding(pad, 0);
+        thumb_->set_bounds(render::IRect{px.x, y, f->size.cols * m.cell_w + 2 * pad, grid_h});
+        thumb_->set_theme(tv_->options().theme);
+        thumb_->invalidate();
+        thumb_seq_ = f->seq;
+        thumb_px_ = px;
+    }
+    view::BuildResult br;
+    out.push_clip(px);
+    thumb_->build(*f, out, br, nullptr);
+    out.pop_clip();
+    if (br.incomplete) {
+        thumb_seq_ = ~uint64_t{0};   // glyphs still rasterizing: draw again next frame
+        wake();
+    }
+    return changed;
+}
+
+void PaneSession::drop_thumbnail() {
+    thumb_.reset();
+    thumb_font_ = nullptr;
+    thumb_seq_ = ~uint64_t{0};
 }
 
 void PaneSession::set_focused(bool on) {

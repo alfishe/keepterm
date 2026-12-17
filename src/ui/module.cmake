@@ -13,7 +13,8 @@ kt_module(kt_ui
     ${CMAKE_CURRENT_LIST_DIR}/palette_view.cpp
     ${CMAKE_CURRENT_LIST_DIR}/workspace_widgets.cpp
     ${CMAKE_CURRENT_LIST_DIR}/resource_panel.cpp
-    ${CMAKE_CURRENT_LIST_DIR}/find_bar.cpp)
+    ${CMAKE_CURRENT_LIST_DIR}/find_bar.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/tab_switcher.cpp)
 target_link_libraries(kt_ui PUBLIC kt_render kt_text kt_view kt_base PRIVATE kt_harfbuzz kt_freetype)
 set_target_properties(kt_ui PROPERTIES KT_CORE ON)
 # The Settings window's controls and chrome.

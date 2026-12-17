@@ -68,6 +68,8 @@
 #include "theme/theme_set.h"
 #include "ui/find_bar.h"
 #include "ui/resource_panel.h"
+#include "ui/tab_switcher.h"
+#include "app/tab_switch.h"
 #include "view/terminal/text_ops.h"
 #include "ui/text_service.h"
 #include "ui/window.h"
@@ -661,6 +663,7 @@ public:
         env_.consume_key = [this] {
             if (win_) win_->consume_key();
         };
+        env_.thumbnail_font = [this] { return thumb_font(); };
     }
 
     ~MainWindow() override {
@@ -744,6 +747,7 @@ public:
 
     void on_focus(bool focused) override {
         if (!uiw_) return;
+        if (!focused && sw_.keys.active) end_switcher();
         uiw_->on_focus(focused);
         if (resolver_) resolver_->reset();
         if (focused && adapter_) (void)model().set_key_window(window_id_);
@@ -809,6 +813,7 @@ public:
     void on_frame(Clock::time_point) override { draw(); }
 
     void on_key(const platform::KeyEvent& k) override {
+        if (sw_.keys.active && switcher_key(k)) return;
         if (uiw_) uiw_->on_key(k);
     }
     void on_text(std::u8string_view text) override {
@@ -948,6 +953,150 @@ public:
         }
         return no("colors");
     }
+    // ------------------------------------------------------------ the tab switcher
+    // Recent Tab with its modifier held: the selection moves to the tab shown before; a short
+    // tap switches at once, a hold shows the cards (tabs.previews) after a moment. Tab and
+    // Shift+Tab (arrows too) move the selection, releasing the modifier switches, Escape cancels.
+    cmd::Status begin_tab_switcher() override {
+        if (!uiw_ || !adapter_ || sw_.keys.active) return no("tab switcher");
+        std::vector<ui::TabKey> order;
+        for (const ws::TabId& t : model().recent_order(window_id_)) order.push_back(WorkspaceAdapter::key(t));
+        const auto limit = static_cast<size_t>(std::max<int64_t>(0, cfg_.tabs_recent_limit()));
+        if (limit > 0 && order.size() > limit + 1) order.resize(limit + 1);   // the current tab plus the recent ones
+        Switcher next;
+        if (!next.keys.begin(keymap_mods_, order.size())) return no("tab switcher");
+        next.order = std::move(order);
+        next.open = true;
+        sw_ = std::move(next);
+        if (cfg_.tabs_previews())
+            sw_.show_timer = uiw_->add_timer(std::chrono::milliseconds(150), [this] {
+                sw_.show_timer = 0;
+                show_switcher();
+            });
+        return {};
+    }
+
+    // A key while a switch is open. True: the switcher took it.
+    bool switcher_key(const platform::KeyEvent& k) {
+        using A = TabSwitch::Act;
+        const A a = sw_.keys.key(k);
+        switch (a) {
+            case A::Moved:
+                if (sw_.view) sw_.view->set_selected(sw_.keys.selected);
+                if (win_) win_->request_frame();
+                break;
+            case A::Switch:
+            case A::SwitchPass: commit_switcher(); break;
+            case A::Cancel: end_switcher(); break;
+            case A::Consumed: break;
+        }
+        if (a == A::SwitchPass) return false;
+        if (k.action != platform::KeyAction::release && win_) win_->consume_key();
+        return true;
+    }
+
+    void show_switcher() {
+        if (!sw_.keys.active || sw_.overlay || !uiw_ || !mv_) return;
+        const ui::Rect area = mv_->terminal_area();
+        const uint64_t now_s = static_cast<uint64_t>(
+            std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count());
+        std::vector<ui::SwitcherCard> cards = ui::switcher_cards(*adapter_, sw_.order, {area.w, area.h}, now_s);
+        if (cards.size() != sw_.order.size()) {
+            // A tab went away since the switcher began: follow the cards.
+            const ui::TabKey sel = sw_.order[sw_.keys.selected];
+            sw_.order.clear();
+            for (const auto& c : cards) sw_.order.push_back(c.tab);
+            if (sw_.order.size() < 2) return end_switcher();
+            const auto it = std::find(sw_.order.begin(), sw_.order.end(), sel);
+            sw_.keys.count = sw_.order.size();
+            sw_.keys.selected = it == sw_.order.end() ? 1 : static_cast<size_t>(it - sw_.order.begin());
+        }
+        const std::string next = caps("tab.recent");
+        std::vector<std::pair<std::string, std::string>> hints = {
+            {next, std::string(ui::tr("next"))},
+            {kMac ? "\xE2\x87\xA7" + next : "Shift+" + next, std::string(ui::tr("back"))},
+            {kMac ? "\xE2\x8E\x8B" : "Esc", std::string(ui::tr("cancel"))},
+            {"", std::string(ui::tr("release to switch"))}};
+        auto view = std::make_unique<ui::TabSwitcher>(*mv_, std::move(cards), ui::Size{area.w, area.h}, sw_.keys.selected,
+                                                      std::move(hints), [this](size_t i) {
+                                                          sw_.keys.selected = i;
+                                                          post_alive([this] { commit_switcher(); });
+                                                      });
+        sw_.view = view.get();
+        ui::OverlayOptions o;
+        o.placement = ui::OverlayOptions::Placement::Center;
+        o.modal = true;
+        o.transient = false;
+        o.take_focus = false;
+        o.dismiss_on_escape = false;
+        o.dismiss_on_outside_click = true;
+        o.margin = 16;
+        o.on_close = [this] {
+            // Closed from outside (a click beside it): cancel.
+            sw_.overlay = 0;
+            sw_.view = nullptr;
+            if (sw_.open) post_alive([this] { end_switcher(); });
+        };
+        sw_.overlay = uiw_->show_overlay(std::move(view), std::move(o));
+        refresh_switcher();
+        if (win_) win_->request_frame();
+    }
+
+    // The thumbnails follow their panes: a frame every quarter second while the cards show.
+    void refresh_switcher() {
+        if (!sw_.overlay || !uiw_) return;
+        sw_.refresh_timer = uiw_->add_timer(std::chrono::milliseconds(250), [this] {
+            sw_.refresh_timer = 0;
+            if (win_) win_->request_frame();
+            refresh_switcher();
+        });
+    }
+
+    void commit_switcher() {
+        if (!sw_.open) return;
+        const ui::TabKey tab = sw_.keys.selected < sw_.order.size() ? sw_.order[sw_.keys.selected] : 0;
+        end_switcher();
+        if (!tab || !adapter_) return;
+        adapter_->select_tab(tab);
+        after_command();
+    }
+
+    void end_switcher() {
+        if (!sw_.open) return;
+        sw_.open = false;
+        if (uiw_) {
+            if (sw_.show_timer) uiw_->cancel_timer(sw_.show_timer);
+            if (sw_.refresh_timer) uiw_->cancel_timer(sw_.refresh_timer);
+            if (const ui::WidgetId id = sw_.overlay) {
+                sw_.overlay = 0;
+                sw_.view = nullptr;
+                uiw_->close_overlay(id);
+            }
+        }
+        sw_ = Switcher{};
+        release_thumb_font();
+        if (win_) win_->request_frame();
+    }
+
+    // The thumbnails' font: small, made while the switcher shows. The panes drop their
+    // thumbnails first (they draw with it).
+    text::FontSet* thumb_font() {
+        if (thumb_set_ || !fonts_) return thumb_set_;
+        const float pt = std::max(6.5f, 9.0f / std::max(0.5f, scale_));
+        auto fs = fonts_->font_set(font_spec(pt), files_, scale_, text::RenderMode::gray);
+        if (!fs) {
+            log::warn("gui", "thumbnail font: " + fs.error().what);
+            return nullptr;
+        }
+        thumb_set_ = *fs;
+        return thumb_set_;
+    }
+    void release_thumb_font() {
+        for (auto& [k, ps] : panes_) ps->drop_thumbnail();
+        if (thumb_set_ && fonts_) fonts_->release(thumb_set_);
+        thumb_set_ = nullptr;
+    }
+
     cmd::Status begin_rename_project() override {
         const ui::ProjectItem* p = adapter_->snapshot().shown_project();
         if (!p || p->scratch) return no("rename project");
@@ -4801,6 +4950,7 @@ private:
         text::FontSet* old = set_;
         set_ = *s;
         sizes_.clear();
+        release_thumb_font();
         for (auto& [k, ps] : panes_) ps->set_scale(scale_);
         apply_pane_fonts(true);
         if (old && old != set_) fonts_->release(old);
@@ -4844,6 +4994,8 @@ private:
             tick_timer_ = 0;
         }
         if (text_) text_->set_textures(nullptr);
+        end_switcher();
+        release_thumb_font();
         uiw_.reset();
         panes_.clear();
         tex_.reset();
@@ -5524,6 +5676,7 @@ private:
             return true;
         }
         cmd::CommandContext ctx{*target_, &cfg_, key_context(text_input), cmd::InvokeSource::Keymap};
+        keymap_mods_ = k.mods;
         const cmd::KeyResult r = resolver_->dispatch(k, ctx, cmd::builtin_registry());
         if (r == cmd::KeyResult::Passthrough) return false;
         win_->consume_key();
@@ -5789,7 +5942,18 @@ private:
     std::unique_ptr<HistoryController> history_;
     std::unique_ptr<UiWindowHost> history_win_;   // after history_: destroyed first
     std::vector<std::weak_ptr<cmd::KeymapResolver>> zoom_resolvers_;   // zoom_keys' (follow keymap reloads)
-    ui::WidgetId history_sheet_ = 0;               // shown over this window when a second one cannot open
+    ui::WidgetId history_sheet_ = 0;
+    // The tab switcher (Ctrl+Tab held).
+    struct Switcher {
+        bool open = false;                 // from begin until committed or cancelled
+        TabSwitch keys;
+        std::vector<ui::TabKey> order;     // the current tab first
+        uint64_t show_timer = 0, refresh_timer = 0;
+        ui::WidgetId overlay = 0;
+        ui::TabSwitcher* view = nullptr;
+    } sw_;
+    uint16_t keymap_mods_ = 0;             // the mods of the key the keymap dispatches
+    text::FontSet* thumb_set_ = nullptr;               // shown over this window when a second one cannot open
     HistoryUiState history_state_;
 #ifdef KT_HAVE_SESSIONS
     // Output viewers, one per history id, each with its resolver of the keymap.

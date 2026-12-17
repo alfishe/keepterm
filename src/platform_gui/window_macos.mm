@@ -384,6 +384,9 @@ public:
         return true;
     }
     bool key_consumed() const { return consumed_; }
+    // The mods of the last key or flags event: what a flagsChanged without a modifier key changed.
+    uint16_t flag_mods() const { return flag_mods_; }
+    void set_flag_mods(uint16_t m) { flag_mods_ = m; }
     bool option_as_meta(uint64_t flags) const {
         const auto sides = detail::mac_option_sides(flags);
         switch (cfg_.option_as_alt) {
@@ -494,7 +497,10 @@ public:
         k.native_code = e.keyCode;
         k.mods = detail::mods_from_mac_flags(e.modifierFlags);
         k.action = action;
-        if (action != KeyAction::release || e.type == NSEventTypeKeyUp) {
+        // Only key events have characters: asking a flagsChanged throws (an event another program
+        // posted does, and AppKit drops the event with it: a modifier's release got lost).
+        const bool key_event = e.type == NSEventTypeKeyDown || e.type == NSEventTypeKeyUp;
+        if (key_event && (action != KeyAction::release || e.type == NSEventTypeKeyUp)) {
             NSString* base = [e charactersByApplyingModifiers:0];
             char32_t c = first_char(base);
             if (c >= 0x80 && detail::is_text_char(c)) {
@@ -716,6 +722,7 @@ private:
     DipRect caret_;
     bool secure_input_ = false;
     bool consumed_ = false;
+    uint16_t flag_mods_ = 0;
     NSString* marked_ = nil;
     NSRange marked_sel_ = NSMakeRange(0, 0);
 };
@@ -837,6 +844,7 @@ using kt::platform::MouseEvent;
     }
     // A dead key produces no characters; marked text means an IME composition is running.
     k.composing = marked || (e.characters.length == 0 && !kt::platform::is_modifier_key(k.key));
+    o->set_flag_mods(k.mods);
     o->begin_key();
     o->listener().on_key(k);
     if (!self.owner || o->key_consumed()) return;   // the keymap took it: no text
@@ -846,6 +854,18 @@ using kt::platform::MouseEvent;
         return;
     }
     [self interpretKeyEvents:@[ e ]];
+}
+
+// AppKit offers Control+Tab (and Control+Shift+Tab) to performKeyEquivalent: and then uses it for
+// the key view loop; keyDown: never sees it. The keymap binds it (Recent Tab), so it goes the
+// keyDown: way like any other key.
+- (BOOL)performKeyEquivalent:(NSEvent*)e {
+    if (e.type == NSEventTypeKeyDown && self.window.firstResponder == self && e.keyCode == 48 /* kVK_Tab */ &&
+        (e.modifierFlags & NSEventModifierFlagControl) && !(e.modifierFlags & NSEventModifierFlagCommand)) {
+        [self keyDown:e];
+        return YES;
+    }
+    return [super performKeyEquivalent:e];
 }
 
 - (void)keyUp:(NSEvent*)e {
@@ -866,8 +886,20 @@ using kt::platform::MouseEvent;
     } else if (k.key == kt::platform::Key::caps_lock) {
         down = (k.mods & kt::platform::mod_caps) != 0;
     } else {
-        return;   // Fn and other flags without a Key
+        // No modifier key code (Fn, or a flagsChanged another program posted): the flags tell
+        // which modifiers went down or up. A held chord (Ctrl+Tab's switcher) waits for its release.
+        kt::platform::detail::ModifierChange ch[8];
+        const int n = kt::platform::detail::modifier_changes(o->flag_mods(), k.mods, ch);
+        o->set_flag_mods(k.mods);
+        for (int i = 0; i < n && self.owner; ++i) {
+            kt::platform::KeyEvent m = k;
+            m.key = ch[i].key;
+            m.action = ch[i].down ? KeyAction::press : KeyAction::release;
+            o->listener().on_key(m);
+        }
+        return;
     }
+    o->set_flag_mods(k.mods);
     k.action = down ? KeyAction::press : KeyAction::release;
     o->listener().on_key(k);
 }

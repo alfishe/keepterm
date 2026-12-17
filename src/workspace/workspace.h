@@ -172,6 +172,13 @@ public:
     WsResult<void> set_window_zoom(std::string kind, double zoom);
     double window_zoom(std::string_view kind) const;
 
+    // ------------------------------------------------------------ recent tabs
+    // The order Recent Tab and its switcher go through in a window: the tabs it showed, most
+    // recent first (the active one first), then the tabs it never showed: the shown project's in
+    // display order, then the other projects' in sidebar order, scratch last. The quick
+    // terminal's window lists only its own tabs, the others never list them.
+    std::vector<TabId> recent_order(WindowId) const;
+
     // ------------------------------------------------------------ recent folders
     void note_folder(std::string path);
     std::span<const RecentFolder> recent_folders() const { return s_.recent_folders; }
@@ -225,6 +232,7 @@ private:
     void emit(Change c);
     void tx_open();
     void tx_close(bool deliver);
+    void note_recent_tabs();
     void unsubscribe(std::uint64_t id);
 
     ProjectWorkspace* ws_mut(ProjectId);

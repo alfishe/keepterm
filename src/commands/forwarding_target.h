@@ -23,6 +23,7 @@ public:
     Status begin_rename_tab() override { return inner_ ? inner_->begin_rename_tab() : no("begin rename tab"); }
     Status select_tab_relative(int delta, bool across_projects) override { return inner_ ? inner_->select_tab_relative(delta, across_projects) : no("select tab relative"); }
     Status select_recent_tab() override { return inner_ ? inner_->select_recent_tab() : no("select recent tab"); }
+    Status begin_tab_switcher() override { return inner_ ? inner_->begin_tab_switcher() : no("tab switcher"); }
     Status select_tab_index(std::uint32_t index) override { return inner_ ? inner_->select_tab_index(index) : no("select tab index"); }
     Status move_tab(int delta) override { return inner_ ? inner_->move_tab(delta) : no("move tab"); }
     Status move_tab_to_project(std::string_view project_id) override { return inner_ ? inner_->move_tab_to_project(project_id) : no("move tab to project"); }

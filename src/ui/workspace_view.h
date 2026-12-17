@@ -228,6 +228,13 @@ public:
     virtual std::string hover_link() const { return {}; }
     virtual ScrollMetrics scroll_metrics() const { return {}; }
     virtual void scroll_to_offset(uint32_t /*rows_up*/) {}
+    // The pane's thumbnail (the tab switcher's cards): its screen in a small font inside `px`;
+    // when its rows do not all fit, the last rows that hold anything sit at the bottom. Draws on
+    // every call (the window's list is built anew each frame); true when the picture changed
+    // since the last call (the caller marks `px` damaged).
+    virtual bool paint_thumbnail(render::DrawList& /*out*/, render::IRect /*px*/) { return false; }
+    // Frees what the thumbnails kept (the switcher closed).
+    virtual void drop_thumbnail() {}
 };
 
 }  // namespace kt::ui

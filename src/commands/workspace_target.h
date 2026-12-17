@@ -36,6 +36,7 @@ public:
     Status new_tab(bool scratch) override;
     Status close_tab(bool force) override;
     Status select_tab_relative(int delta, bool across_projects) override;
+    Status select_recent_tab() override;
     Status select_tab_index(std::uint32_t index) override;
     Status move_tab(int delta) override;
     Status move_tab_to_project(std::string_view project_id) override;

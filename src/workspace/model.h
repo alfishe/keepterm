@@ -145,6 +145,9 @@ struct WindowState {
     bool key = false;                    // the focused window (at save time)
     bool quick = false;                  // the quick terminal's window: shows kQuickProject, never saved
     json::Value extra;
+    // Transient: the tabs this window showed, most recent first (at most kMaxRecentTabs), for
+    // Recent Tab (Ctrl+Tab) and its switcher. Kept up to date at the end of every transaction.
+    std::vector<TabId> recent_tabs;
     std::uint64_t rev = 0;
 };
 
@@ -153,6 +156,7 @@ struct RecentFolder {
     std::int64_t used_unix_ms = 0;
 };
 inline constexpr std::size_t kMaxRecentFolders = 200;
+inline constexpr std::size_t kMaxRecentTabs = 64;
 
 struct RectFraction {                    // fractions of a monitor's work area
     double x = 0, y = 0, w = 0, h = 0;
