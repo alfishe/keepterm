@@ -79,6 +79,12 @@ json::Value to_json(const RecoveryRecord& r) {
     if (r.exit_code) v.set("exit_code", json::Value::integer(*r.exit_code));
     v.set("agent", r.agent);
     if (!r.agent_restore) v.set("agent_restore", json::Value::boolean(false));
+    if (r.asleep_since) {
+        auto a = json::Value::object();
+        a.set("since", json::Value::integer(static_cast<int64_t>(r.asleep_since)));
+        a.set("memory", json::Value::integer(static_cast<int64_t>(r.asleep_memory)));
+        v.set("asleep", std::move(a));
+    }
     auto theme = json::Value::object();
     if (!r.theme_fg.empty()) theme.set("fg", json::Value::string(r.theme_fg));
     if (!r.theme_bg.empty()) theme.set("bg", json::Value::string(r.theme_bg));
@@ -123,6 +129,10 @@ Result<RecoveryRecord> recovery_record_from_json(const json::Value& v) {
     if (const auto* e = v.get("exit_code"); e && e->as_int()) r.exit_code = static_cast<int32_t>(*e->as_int());
     if (const auto* a = v.get("agent")) r.agent = *a;
     r.agent_restore = v.bool_or("agent_restore", true);
+    if (const auto* a = v.get("asleep"); a && a->kind() == json::Value::Kind::Object) {
+        r.asleep_since = a->uint_or("since", 0);
+        r.asleep_memory = r.asleep_since ? a->uint_or("memory", 0) : 0;
+    }
     if (const auto* t = v.get("theme")) {
         r.theme_fg = t->str_or("fg");
         r.theme_bg = t->str_or("bg");

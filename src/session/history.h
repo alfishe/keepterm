@@ -56,6 +56,11 @@ struct RecoveryRecord {
     // False: the user turned off the agent resume of this pane (SET_OPTION agent.restore);
     // carried over to the respawned session.
     bool agent_restore = true;
+    // The agent slept (agents.hibernate) when the host last wrote the record: a restore brings
+    // the pane back asleep, so the first key starts it. Unix seconds it was ended (0 = awake)
+    // and what its process tree held then (bytes, 0 = unknown).
+    uint64_t asleep_since = 0;
+    uint64_t asleep_memory = 0;
     // Theme colors as "#rrggbb" (SET_OPTION theme.*).
     std::string theme_fg, theme_bg, theme_cursor;
     // The history of the series, carried over by restores: every agent run, the restore times,

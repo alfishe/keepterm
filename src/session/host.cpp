@@ -232,7 +232,13 @@ private:
     void on_shutdown(bool final, bool end_tree);
     void make_keeper();
     void agents_loop();
+    // An agent that is gone keeps its record for kAgentGoneGraceMs (see agent_gone_ms_), also
+    // through the capture at quit.
     void capture_agent();
+    // Puts the pane to sleep with `rec` as its agent (no process to end): the clients see it
+    // asleep and the first key starts it. For a restore of a pane that slept, and for a restore
+    // that did not get the agent going while the shell waits idle.
+    void enter_sleep(const agents::AgentResume& rec, uint64_t since, uint64_t memory, const std::string& why);
     // agents.hibernate: ends the recorded agent when it waits idle at its prompt and runs no
     // shell; `why` for the log. False when it does not qualify now (the reason is logged once
     // per `quiet` spell).
@@ -326,6 +332,11 @@ private:
     }
     std::optional<agents::AgentResume> restore_agent_;   // set in setup(), taken by agents_loop
     std::string agent_forgotten_;              // under mu_: the session "Forget agent session" dropped
+    // Under mu_: when a capture first found the recorded agent gone (Unix ms, 0 = it runs). The
+    // record goes only after kAgentGoneGrace: an agent killed by a shutdown goes a moment before
+    // its host, which must not take that for the user ending it.
+    uint64_t agent_gone_ms_ = 0;
+    static constexpr uint64_t kAgentGoneGraceMs = 15'000;
     std::atomic<bool> resume_now_{false};      // SET_OPTION agent.resume_now, taken by agents_loop
     // agents.hibernate. asleep_ (under mu_) is the agent the host ended for being idle; while
     // sleeping_ the clients' input is held in held_ (under hold_mu_), and the first of it wakes
@@ -480,6 +491,8 @@ Result<void> Host::setup() {
                 record_.tab_title = rec->record->tab_title;
                 record_.agent = rec->record->agent;
                 record_.agent_restore = rec->record->agent_restore;
+                record_.asleep_since = rec->record->asleep_since;
+                record_.asleep_memory = rec->record->asleep_memory;
                 record_.theme_fg = rec->record->theme_fg;
                 record_.theme_bg = rec->record->theme_bg;
                 record_.theme_cursor = rec->record->theme_cursor;
@@ -494,6 +507,8 @@ Result<void> Host::setup() {
             if (start_cwd.empty()) start_cwd = r->cwd;
             record_.agent = r->agent;
             record_.agent_restore = r->agent_restore;
+            record_.asleep_since = r->asleep_since;
+            record_.asleep_memory = r->asleep_memory;
             record_.agent_runs = r->agent_runs;
             record_.restores = r->restores;
             record_.restores.push_back(record_.created_unix_ms);
@@ -531,6 +546,7 @@ Result<void> Host::setup() {
     // resumed once the new shell is idle.
     if (!o_.agents.restore) {
         record_.agent = json::Value::null();
+        record_.asleep_since = record_.asleep_memory = 0;
     } else if (o_.restore_from && record_.agent_restore) {
         restore_agent_ = agent_record_from_json(record_.agent);
     }
@@ -907,7 +923,7 @@ void Host::on_shutdown(bool final, bool end_tree) {
     log::info("host", end_tree ? "suspend requested: saving history"
                       : final  ? "end of session requested: saving history"
                                : "end-session query: saving history");
-    capture_agent();   // capture at quit
+    capture_agent();   // capture at quit: a new agent is taken, a gone one keeps its record (grace)
     {
         std::lock_guard sl(save_mu_);
         if (journal_) (void)journal_->flush();
@@ -1208,9 +1224,20 @@ void Host::capture_agent() {
             else agent_forgotten_.clear();
         }
     }
-    if (next == current) return;
     std::lock_guard lk(mu_);
-    log_agent_run(current, next, os::unix_ms());
+    if (next == current) {
+        agent_gone_ms_ = 0;
+        return;
+    }
+    uint64_t now = os::unix_ms();
+    if (!next && current) {
+        // Gone: the record stays for kAgentGoneGraceMs (a shutdown ends the host within it).
+        if (agent_gone_ms_ == 0) agent_gone_ms_ = now;
+        if (now - agent_gone_ms_ < kAgentGoneGraceMs) return;
+        now = agent_gone_ms_;   // its run ended when it went
+    }
+    agent_gone_ms_ = 0;
+    log_agent_run(current, next, now);
     record_.agent = agent_record_to_json(next);
     mark_record_dirty();
     log::info("agents", "session " + o_.id.str() + ": agent record " +
@@ -1284,8 +1311,38 @@ void Host::agents_loop() {
         }
     }
     if (restore_agent_) {
-        const std::string outcome = keeper_->restore(*restore_agent_, o_.id.str());
-        (void)outcome;
+        uint64_t since = 0, memory = 0;
+        {
+            std::lock_guard lk(mu_);
+            since = record_.asleep_since;
+            memory = record_.asleep_memory;
+        }
+        if (since != 0 && !o_.resume_run) {
+            // It slept when its host ended: it sleeps on, and the first key starts it.
+            enter_sleep(*restore_agent_, since, memory, "it slept before the restore");
+        } else {
+            const uint64_t input_mark = last_input_ns_.load();
+            const std::string outcome = keeper_->restore(*restore_agent_, o_.id.str());
+            // A restore that did not get the agent going (the shell was slow to start, a busy
+            // machine after a reboot) leaves the pane asleep once its shell waits idle: the
+            // first key tries again. Not when the user typed, or the agent cannot start here.
+            const bool retry = outcome == "the pane has no foreground process" || outcome == "the pane runs another program" ||
+                               outcome == "the shell is not idle" || outcome == "not ready in time";
+            if (retry) {
+                const auto deadline = Clock::now() + 120s;
+                while (!stopping_ && !ended_ && Clock::now() < deadline && last_input_ns_.load() == input_mark) {
+                    const proto::ProcessInfo pi = process_info_full();
+                    if (AgentKeeper::idle_shell(pi)) {
+                        enter_sleep(*restore_agent_, static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::seconds>(
+                                                                                std::chrono::system_clock::now().time_since_epoch())
+                                                                                .count()),
+                                    0, "the restore ended with: " + outcome);
+                        break;
+                    }
+                    std::this_thread::sleep_for(500ms);
+                }
+            }
+        }
         restore_agent_.reset();
     }
     // Capture: every agents.capture_interval, and every 2 s for 20 s after the foreground changed
@@ -1440,8 +1497,31 @@ bool Host::hibernate_agent(const char* why, bool& said) {
         asleep_since_ = static_cast<uint64_t>(
             std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count());
         asleep_memory_ = memory;
+        record_.asleep_since = asleep_since_;
+        record_.asleep_memory = memory;
+        mark_record_dirty();
     }
     return true;
+}
+
+void Host::enter_sleep(const agents::AgentResume& rec, uint64_t since, uint64_t memory, const std::string& why) {
+    {
+        std::lock_guard hl(hold_mu_);
+        held_.clear();
+        sleeping_ = true;   // from here the keys are held for the agent
+    }
+    {
+        std::lock_guard lk(mu_);
+        asleep_ = rec;
+        asleep_shown_ = true;
+        asleep_since_ = since;
+        asleep_memory_ = memory;
+        record_.asleep_since = since;
+        record_.asleep_memory = memory;
+        mark_record_dirty();
+    }
+    log::info("agents", "agent sleep: " + rec.agent + " " + rec.session_id + " in " + o_.id.str() + ": " + why +
+                            "; the first key starts it");
 }
 
 std::size_t Host::release_held(bool deliver, std::string_view why) {
@@ -1464,6 +1544,8 @@ std::size_t Host::release_held(bool deliver, std::string_view why) {
         rec = asleep_;
         asleep_.reset();
         asleep_shown_ = false;
+        record_.asleep_since = record_.asleep_memory = 0;
+        mark_record_dirty();
     }
     const std::string who = rec ? rec->agent + " " + rec->session_id : std::string("the agent");
     log::info("agents", "agent wake: " + who + " in " + o_.id.str() + ": input released (" + std::string(why) + "), " +
@@ -1537,6 +1619,8 @@ void Host::wake_agent() {
         std::lock_guard lk(mu_);
         asleep_.reset();
         asleep_shown_ = false;
+        record_.asleep_since = record_.asleep_memory = 0;
+        mark_record_dirty();
     }
     if (dropped && rec) {
         log::info("agents", "agent hibernate: " + rec->agent + " " + rec->session_id + " in " + o_.id.str() + ": " +

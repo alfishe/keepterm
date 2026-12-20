@@ -846,12 +846,18 @@ public:
                 }
                 if (e.button != platform::MouseButton::left) return EventResult::Ignored;
                 press_ = e.pos;
+                press_row_y_ = bounds_in_window().y;
                 dragging_ = false;
+                armed_ = true;
                 click(e);
                 return EventResult::Handled;
             case PointerEvent::Type::Move:
                 if (!e.captured) return EventResult::Ignored;
-                if (!dragging_ && std::hypot(e.pos.x - press_.x, e.pos.y - press_.y) > kDragThreshold) dragging_ = true;
+                // Rows that moved under the pressed button (the list scrolled on, a touchpad's
+                // momentum, or it was laid out again) put another row under the pointer: this
+                // press is a click, never a drag, or a trembling finger would drop the row there.
+                if (!dragging_ && bounds_in_window().y != press_row_y_) armed_ = false;
+                if (!dragging_ && armed_ && std::hypot(e.pos.x - press_.x, e.pos.y - press_.y) > kDragThreshold) dragging_ = true;
                 if (dragging_) sb_.drag_move(*this, e.pos);
                 return EventResult::Handled;
             case PointerEvent::Type::Release:
@@ -879,6 +885,8 @@ protected:
     Animated hover_;
     bool selected_ = false;
     bool dragging_ = false;
+    bool armed_ = false;       // the press may still become a drag
+    float press_row_y_ = 0;    // the row's window y at the press
     Vec2 press_;
 };
 

@@ -7,6 +7,17 @@ start a new empty `[Unreleased]`, and push the tag `vX.Y.Z`.
 
 ## [Unreleased]
 
+- **Fixed: agents come back after a reboot.** When the machine shut down, the agents ended a moment before their
+  session hosts, and the hosts took that for the user quitting the agent: after the restart those panes had a bare
+  shell instead of their conversation. Now a pane keeps its agent unless the agent has been gone for 15 s.
+- **A sleeping agent stays asleep across a restart, and a restore that cannot start an agent leaves it asleep:**
+  the pane shows the sleeping notice and the first key starts the agent with its conversation. Before, a sleeping
+  agent was started at once with everything else, and a pane whose shell was slow to start was left at a bare
+  prompt.
+- **Fixed: a click on a tab while the sidebar still scrolls no longer moves the tab to another project.** After a
+  swipe on a touchpad the list keeps moving; a click with a slight tremble then dropped the tab on whatever project
+  had slid under the pointer.
+
 - **Fixed: the "restored from" line no longer overwrites the last line of a restored pane.** When a session ended
   while its last line was ended by a carriage return alone (a program that redraws its line, or a crash between the
   two halves of a line end), the restore wrote its separator over that line, and Session History joined the two.
