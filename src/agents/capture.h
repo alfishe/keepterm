@@ -49,4 +49,10 @@ std::optional<AgentResume> build_record(std::span<const ProcessFacts> chain, std
 bool agent_is_ready(std::span<const ProcessFacts> chain, std::string_view agent_id, std::string_view pane_cwd,
                     const AgentRegistry& registry, const CommandLineFetch& fetch = {});
 
+// Whether agent `agent_id` in the chain says it works (true) or waits at its prompt (false);
+// nullopt when the chain does not hold it or its source has no live status.
+std::optional<bool> agent_reports_busy(std::span<const ProcessFacts> chain, std::string_view agent_id,
+                                       std::string_view pane_cwd, const AgentRegistry& registry,
+                                       const CommandLineFetch& fetch = {});
+
 }  // namespace kt::agents

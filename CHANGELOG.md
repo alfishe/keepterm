@@ -7,6 +7,10 @@ start a new empty `[Unreleased]`, and push the tag `vX.Y.Z`.
 
 ## [Unreleased]
 
+- **Fixed: idle Claude Code agents went to sleep never.** Claude Code redraws an update notice every 30 minutes
+  while it waits at its prompt, and that output counted as activity, so the 60 minute quiet spell was never
+  reached. Output of an agent that says it waits at its prompt no longer keeps it awake.
+
 - **Fixed: agents come back after a reboot.** When the machine shut down, the agents ended a moment before their
   session hosts, and the hosts took that for the user quitting the agent: after the restart those panes had a bare
   shell instead of their conversation. Now a pane keeps its agent unless the agent has been gone for 15 s.

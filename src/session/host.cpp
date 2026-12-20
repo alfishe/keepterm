@@ -243,6 +243,8 @@ private:
     // shell; `why` for the log. False when it does not qualify now (the reason is logged once
     // per `quiet` spell).
     bool hibernate_agent(const char* why, bool& said);
+    // The recorded agent says it waits at its prompt, so its output now is no activity.
+    bool output_of_idle_agent();
     // Starts the sleeping agent again with its session, then gives it the input held meanwhile.
     void wake_agent();
     // Under mu_: ends the run of `before` and starts one for `after` in record_.agent_runs.
@@ -1359,10 +1361,15 @@ void Host::agents_loop() {
     bool ctx_dirty = false;
     // agents.hibernate: a spell without input or output; the next try while the agent does not
     // qualify (it runs a shell, it is busy) comes 30 s later, and its reason is logged once.
+    // Output counts only while the agent does not say it waits at its prompt (asked at most every
+    // 30 s): an idle Claude Code redraws "Checking for updates" every 30 min, which kept every
+    // pane awake.
     uint64_t seen_output = 0, seen_input = last_input_ns_.load();
     auto last_activity = Clock::now();
     auto next_hibernate_try = Clock::now();
     bool hibernate_said = false;
+    bool output_counts = true;
+    auto output_asked = Clock::now() - 24h;
     while (!stopping_ && !ended_) {
         std::optional<AgentSettings> ctx_settings;
         {
@@ -1382,7 +1389,13 @@ void Host::agents_loop() {
             wake_cancel_ = false;
             if (rec) (void)keeper_->restore(*rec, o_.id.str());
         }
-        if (wake_now_.exchange(false) && sleeping_) wake_agent();
+        // A wake starts a quiet spell of its own (the Wake button types nothing), and the
+        // agent's output is asked about again.
+        bool woke = false;
+        if (wake_now_.exchange(false) && sleeping_) {
+            wake_agent();
+            woke = true;
+        }
         {
             const auto t = Clock::now();
             uint64_t out = 0;
@@ -1390,9 +1403,19 @@ void Host::agents_loop() {
                 std::lock_guard lk(mu_);
                 out = output_total_;
             }
-            if (const uint64_t in = last_input_ns_.load(); out != seen_output || in != seen_input) {
-                seen_output = out;
-                seen_input = in;
+            const uint64_t in = last_input_ns_.load();
+            if (woke) output_asked = t - 24h;
+            bool active = woke || in != seen_input;
+            if (!active && out != seen_output) {
+                if (t - output_asked >= 30s) {
+                    output_asked = t;
+                    output_counts = !output_of_idle_agent();
+                }
+                active = output_counts;
+            }
+            seen_output = out;
+            seen_input = in;
+            if (active) {
                 last_activity = t;
                 next_hibernate_try = t;
                 hibernate_said = false;
@@ -1439,6 +1462,17 @@ void Host::agents_loop() {
             }
         }
     }
+}
+
+bool Host::output_of_idle_agent() {
+    std::optional<agents::AgentResume> rec;
+    {
+        std::lock_guard lk(mu_);
+        rec = agent_record_from_json(record_.agent);
+    }
+    if (!rec) return false;
+    const auto busy = keeper_->agent_busy(process_info_full(), *rec);
+    return busy && !*busy;
 }
 
 bool Host::hibernate_agent(const char* why, bool& said) {

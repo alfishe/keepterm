@@ -96,6 +96,10 @@ public:
     // A live process has session `id` (another pane, another terminal, a background agent).
     virtual bool session_is_running(std::string_view session_id) const = 0;
     virtual bool is_ready(const SessionQuery& q) const = 0;
+    // Whether process `q` says it works (true) or waits at its prompt (false); nullopt when the
+    // source has no live status for it. The hibernation clock ignores output of an agent that
+    // says it waits (Claude Code redraws an update notice every 30 min).
+    virtual std::optional<bool> busy(const SessionQuery& /*q*/) const { return std::nullopt; }
     // The files alone prove that process `q` runs this agent, without its command line.
     virtual bool proves(const SessionQuery& /*q*/) const { return false; }
 };
@@ -127,6 +131,7 @@ public:
     std::optional<AgentSessionInfo> session_of(const SessionQuery& q) const override;
     bool session_is_running(std::string_view session_id) const override;
     bool is_ready(const SessionQuery& q) const override;
+    std::optional<bool> busy(const SessionQuery& q) const override;
     bool proves(const SessionQuery& q) const override;
 
     // The pid file as written, without the start time check. nullopt when missing or invalid.

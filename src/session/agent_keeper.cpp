@@ -226,6 +226,16 @@ std::optional<proto::ChainEntry> AgentKeeper::idle_agent(const proto::ProcessInf
     return pi.foreground_chain[m->index];
 }
 
+std::optional<bool> AgentKeeper::agent_busy(const proto::ProcessInfo& pi, const agents::AgentResume& rec) const {
+    std::shared_ptr<agents::AgentRegistry> reg;
+    {
+        std::lock_guard lk(mu_);
+        reg = registry_;
+    }
+    if (pi.foreground_pid == 0 || pi.foreground_chain.empty()) return std::nullopt;
+    return agents::agent_reports_busy(facts_of(pi), rec.agent, pi.cwd, *reg);
+}
+
 std::optional<std::string> AgentKeeper::blocking_child(std::span<const std::string> child_images) {
     static constexpr std::string_view kShells[] = {"sh",   "bash", "zsh", "fish",       "dash", "ksh",    "mksh", "tcsh",
                                                    "csh",  "ash",  "cmd", "powershell", "pwsh", "nu",     "elvish", "xonsh"};

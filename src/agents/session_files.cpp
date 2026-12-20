@@ -200,6 +200,11 @@ bool ClaudeSessionFiles::is_ready(const SessionQuery& q) const {
     return transcript_session(q.cwd, q.start_time).has_value();
 }
 
+std::optional<bool> ClaudeSessionFiles::busy(const SessionQuery& q) const {
+    if (auto info = fresh_pid_file(q)) return info->status != "idle";
+    return std::nullopt;
+}
+
 bool ClaudeSessionFiles::proves(const SessionQuery& q) const { return fresh_pid_file(q).has_value(); }
 
 // ---- Qoder CLI

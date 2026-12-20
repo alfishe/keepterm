@@ -83,4 +83,14 @@ bool agent_is_ready(std::span<const ProcessFacts> chain, std::string_view agent_
     return src != nullptr && src->is_ready(query_for(chain[m->index], pane_cwd));
 }
 
+std::optional<bool> agent_reports_busy(std::span<const ProcessFacts> chain, std::string_view agent_id,
+                                       std::string_view pane_cwd, const AgentRegistry& registry,
+                                       const CommandLineFetch& fetch) {
+    auto m = recognize_chain(chain, registry, fetch);
+    if (!m || m->agent->id != agent_id) return std::nullopt;
+    const ISessionSource* src = registry.source(agent_id);
+    if (src == nullptr) return std::nullopt;
+    return src->busy(query_for(chain[m->index], pane_cwd));
+}
+
 }  // namespace kt::agents

@@ -75,6 +75,9 @@ public:
     // agents.hibernate: the process of `rec`'s agent when it runs in the foreground chain of `pi`,
     // can be resumed and says it waits for input; nullopt otherwise.
     std::optional<proto::ChainEntry> idle_agent(const proto::ProcessInfo& pi, const agents::AgentResume& rec) const;
+    // Whether the record's agent says it works (true) or waits at its prompt (false); nullopt when
+    // it is not in the foreground chain or its source has no live status.
+    std::optional<bool> agent_busy(const proto::ProcessInfo& pi, const agents::AgentResume& rec) const;
     // A child that keeps an agent from being ended: a shell (a tool command, a background task,
     // a dev server the agent started). MCP servers and other helpers are no shells. Empty = none.
     static std::optional<std::string> blocking_child(std::span<const std::string> child_images);
