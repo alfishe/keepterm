@@ -370,6 +370,15 @@ private:
     void detach_window();
     Size flex_measure(const Constraints& inner);
     void flex_arrange(const Rect& content);
+    // A row or column's flow children with their main sizes for `content_main` (grow and shrink
+    // distributed): the same sizes for measure() and arrange(), so a child whose cross size
+    // depends on its width (wrapped text) is measured at the width it gets.
+    struct FlexItem {
+        Widget* w;
+        float size, lo, hi, grow, shrink, hyp;
+        bool frozen;
+    };
+    std::vector<FlexItem> flex_items(float content_main, float content_cross);
 
     Widget* parent_ = nullptr;
     Window* window_ = nullptr;

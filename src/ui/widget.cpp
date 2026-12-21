@@ -348,6 +348,16 @@ Size Widget::flex_measure(const Constraints& inner) {
     }
     if (stack) return {main, cross};
     if (n > 1) main += s.gap * static_cast<float>(n - 1);
+    if (row && n > 0 && inner.max_w < kInf) {
+        // The height at the widths the children get (arrange distributes the same way): a label
+        // that wraps once shrunk to its share is taller than at its natural width.
+        cross = 0;
+        for (const FlexItem& it : flex_items(inner.max_w, inner.max_h)) {
+            const Insets& m = it.w->style_.margin;
+            const Size cs = it.w->measure(Constraints{it.size, it.size, 0, std::max(0.0f, inner.max_h - m.vsum())});
+            cross = std::max(cross, cs.h + m.vsum());
+        }
+    }
     return row ? Size{main, cross} : Size{cross, main};
 }
 
@@ -359,6 +369,66 @@ void Widget::arrange(const Rect& f) {
     flex_arrange(local_bounds().inset(style_.padding));
 }
 
+std::vector<Widget::FlexItem> Widget::flex_items(float content_main, float content_cross) {
+    const LayoutStyle& s = style_;
+    const bool row = s.dir == LayoutStyle::Dir::Row;
+    std::vector<FlexItem> items;
+    float used = 0;
+    for (const auto& chp : children_) {
+        Widget& ch = *chp;
+        if (!flow(ch)) continue;
+        const LayoutStyle& cs = ch.style_;
+        const Insets& m = cs.margin;
+        const float cross_avail = std::max(0.0f, content_cross - (row ? m.vsum() : m.hsum()));
+        const LayoutStyle::Align al = cs.align_self.value_or(s.align_items);
+        const std::optional<float> fixed_cross = row ? cs.height : cs.width;
+        const float min_cross = (al == LayoutStyle::Align::Stretch && !fixed_cross) ? cross_avail : 0;
+        Constraints cc = row ? Constraints{0, kInf, min_cross, cross_avail} : Constraints{min_cross, cross_avail, 0, kInf};
+        float hyp;
+        const std::optional<float> fixed_main = row ? cs.width : cs.height;
+        if (fixed_main) hyp = *fixed_main;
+        else if (cs.basis) hyp = *cs.basis;
+        else {
+            const Size m2 = ch.measure(cc);
+            hyp = row ? m2.w : m2.h;
+        }
+        float lo = row ? cs.min_w : cs.min_h, hi = row ? cs.max_w : cs.max_h;
+        if (fixed_main) lo = hi = *fixed_main;
+        hyp = std::clamp(hyp, lo, std::max(lo, hi));
+        items.push_back(FlexItem{&ch, hyp, lo, std::max(lo, hi), cs.grow, cs.shrink, hyp, false});
+        used += hyp + (row ? m.hsum() : m.vsum());
+    }
+    const float gaps = items.size() > 1 ? s.gap * static_cast<float>(items.size() - 1) : 0;
+    float free = content_main - used - gaps;
+    // Distribute, clamping and repeating for the unclamped items (at most n rounds).
+    for (size_t round = 0; round <= items.size() && std::abs(free) > 0.01f; ++round) {
+        float weight = 0;
+        for (const FlexItem& it : items) {
+            if (it.frozen) continue;
+            weight += free > 0 ? it.grow : it.shrink * it.hyp;
+        }
+        if (weight <= 0) break;
+        float spent = 0;
+        bool clamped = false;
+        for (FlexItem& it : items) {
+            if (it.frozen) continue;
+            const float wgt = free > 0 ? it.grow : it.shrink * it.hyp;
+            if (wgt <= 0) continue;
+            const float want = it.size + free * wgt / weight;
+            const float got = std::clamp(want, it.lo, it.hi);
+            if (got != want) {
+                it.frozen = true;
+                clamped = true;
+            }
+            spent += got - it.size;
+            it.size = got;
+        }
+        free -= spent;
+        if (!clamped) break;
+    }
+    return items;
+}
+
 void Widget::flex_arrange(const Rect& content) {
     const LayoutStyle& s = style_;
     const bool row = s.dir == LayoutStyle::Dir::Row, stack = s.dir == LayoutStyle::Dir::Stack;
@@ -367,70 +437,13 @@ void Widget::flex_arrange(const Rect& content) {
         ch.arrange(Rect{x0, y0, std::max(0.0f, snap(x + w) - x0), std::max(0.0f, snap(y + h) - y0)});
     };
 
-    struct Item {
-        Widget* w;
-        float size, lo, hi, grow, shrink, hyp;
-        bool frozen;
-    };
-    std::vector<Item> items;
     if (!stack) {
         const float content_main = row ? content.w : content.h;
         const float content_cross = row ? content.h : content.w;
-        float used = 0;
-        for (const auto& chp : children_) {
-            Widget& ch = *chp;
-            if (!flow(ch)) continue;
-            const LayoutStyle& cs = ch.style_;
-            const Insets& m = cs.margin;
-            const float cross_avail = std::max(0.0f, content_cross - (row ? m.vsum() : m.hsum()));
-            const LayoutStyle::Align al = cs.align_self.value_or(s.align_items);
-            const std::optional<float> fixed_cross = row ? cs.height : cs.width;
-            const float min_cross = (al == LayoutStyle::Align::Stretch && !fixed_cross) ? cross_avail : 0;
-            Constraints cc = row ? Constraints{0, kInf, min_cross, cross_avail} : Constraints{min_cross, cross_avail, 0, kInf};
-            float hyp;
-            const std::optional<float> fixed_main = row ? cs.width : cs.height;
-            if (fixed_main) hyp = *fixed_main;
-            else if (cs.basis) hyp = *cs.basis;
-            else {
-                const Size m2 = ch.measure(cc);
-                hyp = row ? m2.w : m2.h;
-            }
-            float lo = row ? cs.min_w : cs.min_h, hi = row ? cs.max_w : cs.max_h;
-            if (fixed_main) lo = hi = *fixed_main;
-            hyp = std::clamp(hyp, lo, std::max(lo, hi));
-            items.push_back(Item{&ch, hyp, lo, std::max(lo, hi), cs.grow, cs.shrink, hyp, false});
-            used += hyp + (row ? m.hsum() : m.vsum());
-        }
+        std::vector<FlexItem> items = flex_items(content_main, content_cross);
         const float gaps = items.size() > 1 ? s.gap * static_cast<float>(items.size() - 1) : 0;
-        float free = content_main - used - gaps;
-        // Distribute, clamping and repeating for the unclamped items (at most n rounds).
-        for (size_t round = 0; round <= items.size() && std::abs(free) > 0.01f; ++round) {
-            float weight = 0;
-            for (const Item& it : items) {
-                if (it.frozen) continue;
-                weight += free > 0 ? it.grow : it.shrink * it.hyp;
-            }
-            if (weight <= 0) break;
-            float spent = 0;
-            bool clamped = false;
-            for (Item& it : items) {
-                if (it.frozen) continue;
-                const float wgt = free > 0 ? it.grow : it.shrink * it.hyp;
-                if (wgt <= 0) continue;
-                const float want = it.size + free * wgt / weight;
-                const float got = std::clamp(want, it.lo, it.hi);
-                if (got != want) {
-                    it.frozen = true;
-                    clamped = true;
-                }
-                spent += got - it.size;
-                it.size = got;
-            }
-            free -= spent;
-            if (!clamped) break;
-        }
         float total = gaps;
-        for (const Item& it : items) total += it.size + (row ? it.w->style_.margin.hsum() : it.w->style_.margin.vsum());
+        for (const FlexItem& it : items) total += it.size + (row ? it.w->style_.margin.hsum() : it.w->style_.margin.vsum());
         const float rest = std::max(0.0f, content_main - total);
         float cursor = row ? content.x : content.y;
         float between = s.gap;
@@ -442,7 +455,7 @@ void Widget::flex_arrange(const Rect& content) {
                 if (items.size() > 1) between += rest / static_cast<float>(items.size() - 1);
                 break;
         }
-        for (const Item& it : items) {
+        for (const FlexItem& it : items) {
             Widget& ch = *it.w;
             const LayoutStyle& cs = ch.style_;
             const Insets& m = cs.margin;
