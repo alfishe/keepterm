@@ -221,6 +221,7 @@ SpawnSpec SessionBinder::spawn_spec(const Pane& pane, std::optional<session::Ses
     s.size = sz != sizes_.end() ? sz->second : opts_.default_size;
     s.restore_from = std::move(restore_from);
     s.history = !pane.is_private && (!opts_.history_enabled || opts_.history_enabled(project));
+    s.shown = ws_.pane_shown(pane.id);
     return s;
 }
 

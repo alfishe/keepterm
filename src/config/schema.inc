@@ -322,6 +322,10 @@ KT_KEY(agents_hibernate, "agents.hibernate", Bool, true, NoRange, Live, "agents"
        "with its session. Never while it runs a shell (a tool command, a background task).")
 KT_KEY(agents_hibernate_after, "agents.hibernate_after", Duration, "60m", Range("10s", "168h"), Live, "agents", true,
        "How long an agent waits idle, without input or output, before it is ended to free its memory.")
+KT_KEY(agents_restore_awake_within, "agents.restore_awake_within", Duration, "10m", Range("0s", "168h"), Live, "agents", true,
+       "After a reboot or a keepterm restart, an agent comes back running only if a window shows its pane or it was "
+       "active within this time; the others come back asleep and the first key starts them (with agents.hibernate on). "
+       "0s resumes every agent.")
 KT_KEY(agents_refresh_limits, "agents.refresh_limits", Bool, true, NoRange, Live, "agents", false,
        "Once a minute while an agent runs, and when its popover opens, ask the agent for the account's current limits with "
        "a tiny request of its own (Claude Code: a Haiku call of about 600 tokens).")

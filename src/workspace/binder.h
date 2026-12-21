@@ -44,6 +44,7 @@ struct SpawnSpec {
     GridSize size;
     std::optional<session::SessionId> restore_from;
     bool history = true;                              // session.history && !pane.is_private
+    bool shown = false;                               // a window shows the pane (--shown: its agent resumes)
 };
 
 // The GUI-side session facade (the workspace's view of the session manager). Every callback

@@ -196,6 +196,8 @@ public:
     std::optional<WindowId> key_window() const;
     // The tab a window shows: its active tab, else the workspace's active tab, else the first.
     const Tab* shown_tab(WindowId) const;
+    // A window shows the tab that holds the pane.
+    bool pane_shown(PaneId) const;
     std::optional<PaneLocation> locate(PaneId) const;
     std::optional<PaneLocation> locate(const session::SessionId&) const;
     std::optional<PaneLocation> locate_tab(TabId) const;

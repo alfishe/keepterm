@@ -40,6 +40,9 @@ struct AgentSettings {
     std::vector<std::string> restore_skip;                // agents.restore_skip: agent ids left alone
     bool hibernate = true;                                // agents.hibernate
     std::chrono::milliseconds hibernate_after{60 * 60'000};   // agents.hibernate_after
+    // agents.restore_awake_within: a restored agent that no window shows and that was idle longer
+    // comes back asleep (with hibernate on); 0 = every agent resumes.
+    std::chrono::milliseconds restore_awake_within{10 * 60'000};
     // Context telemetry (agents.context.*, agents.codex.home; agents/context.h).
     bool context = true;                                  // agents.context.enabled
     int warn_percent = 70, alert_percent = 90;            // agents.context.warn_percent, alert_percent

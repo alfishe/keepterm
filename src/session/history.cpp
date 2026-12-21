@@ -85,6 +85,7 @@ json::Value to_json(const RecoveryRecord& r) {
         a.set("memory", json::Value::integer(static_cast<int64_t>(r.asleep_memory)));
         v.set("asleep", std::move(a));
     }
+    if (r.active_unix) v.set("active_unix", json::Value::integer(static_cast<int64_t>(r.active_unix)));
     auto theme = json::Value::object();
     if (!r.theme_fg.empty()) theme.set("fg", json::Value::string(r.theme_fg));
     if (!r.theme_bg.empty()) theme.set("bg", json::Value::string(r.theme_bg));
@@ -133,6 +134,7 @@ Result<RecoveryRecord> recovery_record_from_json(const json::Value& v) {
         r.asleep_since = a->uint_or("since", 0);
         r.asleep_memory = r.asleep_since ? a->uint_or("memory", 0) : 0;
     }
+    r.active_unix = v.uint_or("active_unix", 0);
     if (const auto* t = v.get("theme")) {
         r.theme_fg = t->str_or("fg");
         r.theme_bg = t->str_or("bg");

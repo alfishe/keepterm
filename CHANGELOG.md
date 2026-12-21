@@ -7,6 +7,11 @@ start a new empty `[Unreleased]`, and push the tag `vX.Y.Z`.
 
 ## [Unreleased]
 
+- **After a reboot only the agents you need start at once.** An agent resumes at once if a window shows its pane
+  or it was active in the last 10 minutes; the others come back asleep and the first key in the pane starts them.
+  Dozens of agents no longer start together after a restart. `agents.restore_awake_within` sets the time (`0s`
+  resumes every agent).
+
 - **A pane warns when its agent conversation also runs somewhere else.** An Up arrow in a shell with a shared
   history can bring back another pane's `claude --resume`, and two Claude Code sessions on one conversation write over
   each other's history. The pane that opened the conversation second now shows where else it runs (another pane's

@@ -36,6 +36,7 @@ AgentSettings agent_settings(const config::Config& c) {
     a.restore_skip = c.agents_restore_skip();
     a.hibernate = c.agents_hibernate();
     a.hibernate_after = std::chrono::milliseconds(std::max<int64_t>(c.agents_hibernate_after(), 1000));
+    a.restore_awake_within = std::chrono::milliseconds(std::max<int64_t>(c.agents_restore_awake_within(), 0));
     a.context = c.agents_context_enabled();
     a.warn_percent = static_cast<int>(std::clamp<int64_t>(c.agents_context_warn_percent(), 1, 100));
     a.alert_percent = static_cast<int>(std::clamp<int64_t>(c.agents_context_alert_percent(), 1, 100));

@@ -384,6 +384,16 @@ void Workspace::update_attention_count() {
     }
 }
 
+bool Workspace::pane_shown(PaneId pane) const {
+    for (const auto& w : s_.windows) {
+        if (const Tab* t = shown_tab(w.id)) {
+            for (PaneId p : t->tree.panes())
+                if (p == pane) return true;
+        }
+    }
+    return false;
+}
+
 std::vector<PaneId> Workspace::panes_in_attach_order() const {
     std::vector<PaneId> out;
     std::set<PaneId> seen;

@@ -239,6 +239,8 @@ std::vector<PaneDef> build() {
                            "agents.restore"},
                           {"agents.hibernate_after", "End them after", "Without input or output, waiting at the prompt.", C::Text, 0,
                            "agents.hibernate"},
+                          {"agents.restore_awake_within", "Resume at once if active within",
+                           "After a restart; shown tabs always. 0s: all.", C::Text, 0, "agents.hibernate"},
                       }},
                      {"Limits",
                       {

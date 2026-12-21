@@ -61,6 +61,9 @@ struct RecoveryRecord {
     // and what its process tree held then (bytes, 0 = unknown).
     uint64_t asleep_since = 0;
     uint64_t asleep_memory = 0;
+    // Unix seconds of the pane's last input or agent output (agents.restore_awake_within; written
+    // at most every minute while it changes, carried over by restores). 0 = unknown.
+    uint64_t active_unix = 0;
     // Theme colors as "#rrggbb" (SET_OPTION theme.*).
     std::string theme_fg, theme_bg, theme_cursor;
     // The history of the series, carried over by restores: every agent run, the restore times,

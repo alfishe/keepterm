@@ -143,6 +143,7 @@ private:
             args.push_back("--size");
             args.push_back(std::to_string(spec.size.cols) + "x" + std::to_string(spec.size.rows));
             if (!spec.history) args.push_back("--no-history");
+            if (spec.shown) args.push_back("--shown");
             for (const auto& a : opts_.host_args) args.push_back(a);
             if (with_env)
                 for (const auto& [k, v] : spec.env) {

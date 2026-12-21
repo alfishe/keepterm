@@ -79,6 +79,11 @@ constexpr std::size_t kMaxClientQueue = 1u << 20;   // lagging client: RESYNC
 constexpr std::size_t kMaxInputQueue = 1u << 20;    // PTY input backpressure
 constexpr std::size_t kJournalChunk = 32u << 10;
 
+uint64_t unix_now_s() {
+    return static_cast<uint64_t>(
+        std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count());
+}
+
 struct Options {
     SessionId id;
     int64_t ready = -1;
@@ -87,6 +92,9 @@ struct Options {
     // --resume-run <n>: then resume its n-th agent run (0 = the first).
     std::string restore_history;
     std::optional<std::size_t> resume_run;
+    // --shown: a window shows the pane at the restore, so its agent resumes whatever its idle
+    // time (agents.restore_awake_within).
+    bool shown = false;
     std::string cwd;
     vt::GridSize size{80, 24};
     bool history = true;
@@ -239,6 +247,12 @@ private:
     // asleep and the first key starts it. For a restore of a pane that slept, and for a restore
     // that did not get the agent going while the shell waits idle.
     void enter_sleep(const agents::AgentResume& rec, uint64_t since, uint64_t memory, const std::string& why);
+    // agents.restore_awake_within: why the restored agent comes back asleep (no window shows the
+    // pane and it was idle longer), empty when it resumes.
+    std::string lazy_restore_reason();
+    // Records the time of the pane's activity in record.json, at most every
+    // min(60 s, restore_awake_within / 4).
+    void note_activity(const AgentSettings& s);
     // agents.hibernate: ends the recorded agent when it waits idle at its prompt and runs no
     // shell; `why` for the log. False when it does not qualify now (the reason is logged once
     // per `quiet` spell).
@@ -499,6 +513,7 @@ Result<void> Host::setup() {
                 record_.agent_restore = rec->record->agent_restore;
                 record_.asleep_since = rec->record->asleep_since;
                 record_.asleep_memory = rec->record->asleep_memory;
+                record_.active_unix = rec->record->active_unix;
                 record_.theme_fg = rec->record->theme_fg;
                 record_.theme_bg = rec->record->theme_bg;
                 record_.theme_cursor = rec->record->theme_cursor;
@@ -515,6 +530,7 @@ Result<void> Host::setup() {
             record_.agent_restore = r->agent_restore;
             record_.asleep_since = r->asleep_since;
             record_.asleep_memory = r->asleep_memory;
+            record_.active_unix = r->active_unix;
             record_.agent_runs = r->agent_runs;
             record_.restores = r->restores;
             record_.restores.push_back(record_.created_unix_ms);
@@ -1324,9 +1340,13 @@ void Host::agents_loop() {
             since = record_.asleep_since;
             memory = record_.asleep_memory;
         }
+        const std::string lazy = o_.resume_run ? std::string() : lazy_restore_reason();
         if (since != 0 && !o_.resume_run) {
             // It slept when its host ended: it sleeps on, and the first key starts it.
             enter_sleep(*restore_agent_, since, memory, "it slept before the restore");
+        } else if (!lazy.empty()) {
+            // No window shows it and it sat idle: it comes back asleep, the first key starts it.
+            enter_sleep(*restore_agent_, unix_now_s(), 0, lazy);
         } else {
             const uint64_t input_mark = last_input_ns_.load();
             const std::string outcome = keeper_->restore(*restore_agent_, o_.id.str());
@@ -1420,12 +1440,13 @@ void Host::agents_loop() {
             }
             seen_output = out;
             seen_input = in;
+            const AgentSettings s = keeper_->settings();
             if (active) {
                 last_activity = t;
                 next_hibernate_try = t;
                 hibernate_said = false;
+                note_activity(s);
             }
-            const AgentSettings s = keeper_->settings();
             if (hibernate_now_.exchange(false)) {
                 if (!sleeping_) (void)hibernate_agent("asked", hibernate_said);
             } else if (!sleeping_ && s.restore && s.hibernate && t - last_activity >= s.hibernate_after && t >= next_hibernate_try) {
@@ -1554,6 +1575,32 @@ bool Host::hibernate_agent(const char* why, bool& said) {
         mark_record_dirty();
     }
     return true;
+}
+
+std::string Host::lazy_restore_reason() {
+    const AgentSettings s = keeper_->settings();
+    if (o_.shown || !s.hibernate || s.restore_awake_within.count() <= 0) return {};
+    uint64_t active = 0;
+    {
+        std::lock_guard lk(mu_);
+        active = record_.active_unix;
+    }
+    if (active == 0) return {};   // an older record: unknown, it resumes
+    const uint64_t now = unix_now_s();
+    const uint64_t idle_s = now > active ? now - active : 0;
+    if (static_cast<int64_t>(idle_s) * 1000 < s.restore_awake_within.count()) return {};
+    return "no window shows it and it was idle " + std::to_string(idle_s / 60) + " min " + std::to_string(idle_s % 60) +
+           " s before the restore";
+}
+
+void Host::note_activity(const AgentSettings& s) {
+    const int64_t within = s.restore_awake_within.count();
+    const uint64_t step_s = within > 0 ? static_cast<uint64_t>(std::clamp<int64_t>(within / 4, 1000, 60'000) / 1000) : 60;
+    const uint64_t now = unix_now_s();
+    std::lock_guard lk(mu_);
+    if (record_.active_unix != 0 && now < record_.active_unix + step_s) return;
+    record_.active_unix = now;
+    mark_record_dirty();
 }
 
 void Host::enter_sleep(const agents::AgentResume& rec, uint64_t since, uint64_t memory, const std::string& why) {
@@ -2462,6 +2509,8 @@ int host_main(int argc, char** argv, int i) {
             if (!parse_size(next(), o.size)) bad = "bad --size";
         } else if (a == "--private") {
             o.private_pane = true;
+        } else if (a == "--shown") {
+            o.shown = true;
         } else if (a == "--no-history") {
             o.history = false;
             explicit_history = true;
