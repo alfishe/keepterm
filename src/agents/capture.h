@@ -4,6 +4,7 @@
 #pragma once
 
 #include <cstddef>
+#include <cstdint>
 #include <functional>
 #include <optional>
 #include <span>
@@ -48,6 +49,15 @@ std::optional<AgentResume> build_record(std::span<const ProcessFacts> chain, std
 // agent `agent_id` and its source says ready.
 bool agent_is_ready(std::span<const ProcessFacts> chain, std::string_view agent_id, std::string_view pane_cwd,
                     const AgentRegistry& registry, const CommandLineFetch& fetch = {});
+
+// The agent the chain runs, its process and the session it runs (from its source).
+struct RunningSession {
+    std::string agent;
+    std::string session_id;
+    std::uint32_t pid = 0;
+};
+std::optional<RunningSession> running_session(std::span<const ProcessFacts> chain, std::string_view pane_cwd,
+                                              const AgentRegistry& registry, const CommandLineFetch& fetch = {});
 
 // Whether agent `agent_id` in the chain says it works (true) or waits at its prompt (false);
 // nullopt when the chain does not hold it or its source has no live status.

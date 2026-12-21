@@ -517,7 +517,7 @@ PaneFrame::PaneFrame(MainView& mv, PaneKey pane) : Widget("pane"), mv_(mv), pane
     auto pill = std::make_unique<Badge>(std::string(tr("Zoomed")), Icon::zoom, Tone::muted, "zoomed");
     pill->style().position = LayoutStyle::Position::Absolute;
     pill->style().inset = Insets{0, 8, 10, 0};
-    pill->style().inset_r = true;
+    pill->style().inset_r = pill->style().fit_h = true;
     zoom_pill_ = &add(std::move(pill));
     zoom_pill_->set_visible(false);
     auto ro = std::make_unique<Badge>(std::string(tr("Read-Only")), Icon::keyboard, Tone::warning, "read_only");
@@ -527,6 +527,11 @@ PaneFrame::PaneFrame(MainView& mv, PaneKey pane) : Widget("pane"), mv_(mv), pane
     ro_pill_ = &add(std::move(ro));
     ro_pill_->set_visible(false);
     ro_pill_->set_tooltip(std::string(tr("Typing is ignored in this pane. Pane > Read-Only Mode turns it off.")));
+    auto twin = std::make_unique<Badge>("", Icon::alert, Tone::warning, "agent_twin");
+    twin->style().position = LayoutStyle::Position::Absolute;
+    twin->style().inset_r = twin->style().fit_h = true;
+    twin_pill_ = &add(std::move(twin));
+    twin_pill_->set_visible(false);
     auto ex = row("exited", 8);
     ex->style().position = LayoutStyle::Position::Absolute;
     ex->style().inset = Insets{0, 0, 12, 12};
@@ -611,6 +616,18 @@ void PaneFrame::update(const PaneItem& p, bool focused, bool multi, bool zoomed)
     zoom_->set_tooltip(std::string(zoomed ? tr("Unzoom Pane") : tr("Zoom Pane")));
     zoom_pill_->set_visible(zoomed && !show_header);
     ro_pill_->set_visible(p.read_only);
+    // Two sessions on one conversation write over each other's history: this pane started it
+    // second (the first one keeps quiet).
+    const bool twin = !p.exited && p.asleep.empty() && p.agent_twin_pid != 0;
+    twin_pill_->set_visible(twin);
+    if (twin) {
+        const std::string where = p.agent_twin.empty() ? std::string(tr("another terminal")) : "\xe2\x80\x9c" + p.agent_twin + "\xe2\x80\x9d";
+        twin_pill_->set_text(std::string(tr("This conversation also runs in ")) + where);
+        twin_pill_->set_tooltip(std::string(tr("The same agent conversation runs in ")) + where + std::string(tr(
+            " too, which opened it first (process ")) + std::to_string(p.agent_twin_pid) + std::string(tr(
+            "). Two sessions on one conversation write over each other's history: end the agent in one of them.")));
+        twin_pill_->style().inset = Insets{0, show_header ? 28.0f : 8.0f, 10, 0};   // below the header
+    }
     exit_box_->set_visible(p.exited);
     const bool asleep = !p.exited && !p.asleep.empty();
     asleep_->set_visible(asleep);

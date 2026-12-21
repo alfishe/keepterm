@@ -95,6 +95,8 @@ public:
     virtual std::optional<AgentSessionInfo> session_of(const SessionQuery& q) const = 0;
     // A live process has session `id` (another pane, another terminal, a background agent).
     virtual bool session_is_running(std::string_view session_id) const = 0;
+    // The live processes that run session `session_id` (empty when the source cannot tell).
+    virtual std::vector<std::uint32_t> processes_of(std::string_view /*session_id*/) const { return {}; }
     virtual bool is_ready(const SessionQuery& q) const = 0;
     // Whether process `q` says it works (true) or waits at its prompt (false); nullopt when the
     // source has no live status for it. The hibernation clock ignores output of an agent that
@@ -130,6 +132,7 @@ public:
 
     std::optional<AgentSessionInfo> session_of(const SessionQuery& q) const override;
     bool session_is_running(std::string_view session_id) const override;
+    std::vector<std::uint32_t> processes_of(std::string_view session_id) const override;
     bool is_ready(const SessionQuery& q) const override;
     std::optional<bool> busy(const SessionQuery& q) const override;
     bool proves(const SessionQuery& q) const override;

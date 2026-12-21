@@ -46,6 +46,7 @@ struct LayoutStyle {
     Insets inset;                 // Absolute: distances from the parent's content box edges
     bool inset_r = false, inset_b = false;   // Absolute: anchor to the right / bottom edge
     bool fit_w = false;                      // Absolute, left-anchored: its own width, not the stretch
+    bool fit_h = false;                      // Absolute, top-anchored: its own height, not the stretch
     bool clip = false;            // clip children to the own bounds
 };
 

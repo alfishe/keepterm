@@ -78,6 +78,10 @@ public:
     // Whether the record's agent says it works (true) or waits at its prompt (false); nullopt when
     // it is not in the foreground chain or its source has no live status.
     std::optional<bool> agent_busy(const proto::ProcessInfo& pi, const agents::AgentResume& rec) const;
+    // Another live process that runs the conversation of the pane's agent and started before it
+    // (this pane runs it the second time); 0 = none. `start_of` gives a process's start time
+    // (any unit, 0 = unknown).
+    uint32_t agent_twin(const proto::ProcessInfo& pi, const std::function<uint64_t(uint32_t)>& start_of) const;
     // A child that keeps an agent from being ended: a shell (a tool command, a background task,
     // a dev server the agent started). MCP servers and other helpers are no shells. Empty = none.
     static std::optional<std::string> blocking_child(std::span<const std::string> child_images);

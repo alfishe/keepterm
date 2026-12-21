@@ -79,6 +79,7 @@ PaneSample sample_pane(const session::proto::ProcessInfo& pi, const std::string&
     ps.asleep = pi.asleep;
     ps.asleep_since = pi.asleep_since;
     ps.asleep_memory = pi.asleep_memory;
+    ps.agent_twin_pid = pi.agent_twin_pid;
     if (!pi.foreground_is_shell) ps.command = command_of_chain(pi.foreground_chain);
     ps.shell = pi.shell_image;
     return ps;
@@ -147,6 +148,7 @@ void apply_sample(const PaneSample& s, ui::PaneItem& out) {
     out.asleep = s.asleep;
     out.asleep_since = s.asleep_since;
     out.asleep_memory = s.asleep_memory;
+    out.agent_twin_pid = s.agent_twin_pid;
 }
 
 }  // namespace kt::app

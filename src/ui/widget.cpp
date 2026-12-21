@@ -498,7 +498,7 @@ void Widget::flex_arrange(const Rect& content) {
         Size m2{};
         if (!cs.width || !cs.height) m2 = ch.measure(Constraints{0, std::max(0.0f, content.w - in.hsum()), 0, std::max(0.0f, content.h - in.vsum())});
         float w = cs.width ? *cs.width : (cs.inset_r || cs.fit_w ? m2.w : std::max(0.0f, content.w - in.hsum()));
-        float h = cs.height ? *cs.height : (cs.inset_b ? m2.h : std::max(0.0f, content.h - in.vsum()));
+        float h = cs.height ? *cs.height : (cs.inset_b || cs.fit_h ? m2.h : std::max(0.0f, content.h - in.vsum()));
         const float x = cs.inset_r ? content.right() - in.r - w : content.x + in.l;
         const float y = cs.inset_b ? content.bottom() - in.b - h : content.y + in.t;
         place(ch, x, y, w, h);

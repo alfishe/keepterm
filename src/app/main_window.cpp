@@ -2292,6 +2292,10 @@ public:
                     d.set("saved_agent", cs(pi->saved_agent));
                     d.set("agent_session", cs(pi->saved_agent_session));
                     d.set("agent_resume", CJ::boolean(pi->agent_restore));
+                    if (pi->agent_twin_pid) {
+                        d.set("agent_twin_pid", CJ::integer(pi->agent_twin_pid));
+                        d.set("agent_twin", cs(pi->agent_twin.empty() ? std::string("another terminal") : pi->agent_twin));
+                    }
                 }
                 if (auto it = panes_.find(key); it != panes_.end() && it->second) {
                     const PaneSession::GridInfo g = it->second->grid_info();
@@ -5277,6 +5281,32 @@ private:
         }
     }
 
+    // Where the process `pid` that runs pane `self`'s agent conversation too is: the title of the
+    // tab whose pane runs it in the foreground (with its project), else that pane's own title;
+    // empty when no pane of keepterm runs it (another terminal).
+    std::string twin_place(ui::PaneKey self, uint32_t pid) const {
+        for (const auto& [k2, other] : facts_) {
+            if (k2 == self || other.pid != pid) continue;
+            auto tabs = [&](const std::vector<ws::Tab>& list, const std::string& project) -> std::string {
+                for (const ws::Tab& t : list)
+                    for (const ws::PaneId& id : t.tree.panes())
+                        if (WorkspaceAdapter::key(id) == k2) {
+                            std::string title = t.title_override ? *t.title_override : std::string();
+                            if (title.empty())
+                                if (auto pt = panes_.find(k2); pt != panes_.end() && pt->second) title = pt->second->title();
+                            if (title.empty()) title = other.process;
+                            return project.empty() ? title : project + " \xe2\x80\xba " + title;
+                        }
+                return {};
+            };
+            for (const ws::ProjectWorkspace& pw : model().state().workspaces)
+                if (std::string w = tabs(pw.tabs, model().display_name(pw.project)); !w.empty()) return w;
+            if (std::string w = tabs(model().quick_workspace().tabs, {}); !w.empty()) return w;
+            return other.process.empty() ? std::string("keepterm") : other.process;
+        }
+        return {};
+    }
+
     void pane_facts(const ws::Pane& p, ui::PaneItem& out) {
         const ui::PaneKey k = WorkspaceAdapter::key(p.id);
         if (auto it = panes_.find(k); it != panes_.end()) {
@@ -5286,6 +5316,7 @@ private:
         }
         if (auto it = facts_.find(k); it != facts_.end()) {
             apply_sample(it->second, out);
+            out.agent_twin = out.agent_twin_pid ? twin_place(k, out.agent_twin_pid) : std::string();
             out.res = it->second.res;
             use_newest_limits(out);
             drop_reset_limits(out.agent_stats);

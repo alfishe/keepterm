@@ -236,6 +236,36 @@ std::optional<bool> AgentKeeper::agent_busy(const proto::ProcessInfo& pi, const 
     return agents::agent_reports_busy(facts_of(pi), rec.agent, pi.cwd, *reg);
 }
 
+uint32_t AgentKeeper::agent_twin(const proto::ProcessInfo& pi, const std::function<uint64_t(uint32_t)>& start_of) const {
+    std::shared_ptr<agents::AgentRegistry> reg;
+    {
+        std::lock_guard lk(mu_);
+        reg = registry_;
+    }
+    if (pi.foreground_pid == 0 || pi.foreground_chain.empty()) return 0;
+    const auto run = agents::running_session(facts_of(pi), pi.cwd, *reg);
+    if (!run) return 0;
+    const agents::ISessionSource* src = reg->source(run->agent);
+    if (src == nullptr) return 0;
+    const uint64_t mine = start_of(run->pid);
+    if (mine == 0) return 0;
+    uint32_t twin = 0;
+    uint64_t twin_start = 0;
+    for (const uint32_t other : src->processes_of(run->session_id)) {
+        if (other == run->pid) continue;
+        const uint64_t theirs = start_of(other);
+        if (theirs == 0) continue;
+        // The one that started first keeps the conversation: this pane is the second.
+        if (theirs < mine || (theirs == mine && other < run->pid)) {
+            if (twin == 0 || theirs < twin_start) {
+                twin = other;
+                twin_start = theirs;
+            }
+        }
+    }
+    return twin;
+}
+
 std::optional<std::string> AgentKeeper::blocking_child(std::span<const std::string> child_images) {
     static constexpr std::string_view kShells[] = {"sh",   "bash", "zsh", "fish",       "dash", "ksh",    "mksh", "tcsh",
                                                    "csh",  "ash",  "cmd", "powershell", "pwsh", "nu",     "elvish", "xonsh"};

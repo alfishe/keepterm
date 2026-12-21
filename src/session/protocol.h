@@ -296,6 +296,9 @@ struct ProcessInfo {
     // tree held at that moment (bytes, the resource monitor's main figure); 0 = unknown.
     uint64_t asleep_since = 0;
     uint64_t asleep_memory = 0;
+    // Another live process runs the conversation of this pane's agent and started it first: two
+    // sessions on one conversation write over each other's history. Its pid; 0 = none.
+    uint32_t agent_twin_pid = 0;
     // Bytes the host's allocator has handed out and not got back (os::heap_in_use); 0 where it
     // cannot tell. Unlike the footprint it does not move with the OS's paging and compression.
     uint64_t heap_in_use = 0;

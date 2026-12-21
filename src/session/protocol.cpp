@@ -748,6 +748,7 @@ void encode(const ProcessInfo& m, std::vector<std::byte>& out) {
     if (m.heap_in_use) w.u64(29, m.heap_in_use);
     if (m.asleep_since) w.u64(30, m.asleep_since);
     if (m.asleep_memory) w.u64(31, m.asleep_memory);
+    if (m.agent_twin_pid) w.u32(32, m.agent_twin_pid);
 }
 
 namespace {
@@ -837,6 +838,7 @@ Result<void> decode(std::span<const std::byte> payload, ProcessInfo& m) {
             case 29: return tlv_u64(f, m.heap_in_use);
             case 30: return tlv_u64(f, m.asleep_since);
             case 31: return tlv_u64(f, m.asleep_memory);
+            case 32: return tlv_u32(f, m.agent_twin_pid);
             default: return true;
         }
     });

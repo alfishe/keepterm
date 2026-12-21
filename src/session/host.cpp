@@ -362,6 +362,10 @@ private:
     std::atomic<bool> wake_now_{false};
     std::atomic<bool> hibernate_now_{false};
     std::atomic<uint32_t> hibernations_{0};
+    // The process that runs this pane's agent conversation and started it first (0: none); the
+    // agents thread looks with each foreground chain check.
+    std::atomic<uint32_t> agent_twin_{0};
+    void check_agent_twin(const proto::ProcessInfo& pi);
     std::mutex hold_mu_;
     std::string held_;
     static constexpr std::size_t kMaxHeld = 64u << 10;
@@ -1163,6 +1167,7 @@ proto::ProcessInfo Host::process_info_locked(const Result<pty::Pid>& fg) {
         pi.asleep_memory = asleep_memory_;
     }
     pi.hibernations = hibernations_.load();
+    pi.agent_twin_pid = agent_twin_.load();
     pi.heap_in_use = os::heap_in_use();
     if (auto a = agent_record_from_json(record_.agent)) {
         pi.saved_agent = a->agent;
@@ -1450,6 +1455,7 @@ void Host::agents_loop() {
                 ctx_fg = fg;
                 last_chain = now;
                 pi = process_info_full();
+                check_agent_twin(*pi);
             }
             if (context_->tick(pi ? &*pi : nullptr, static_cast<int64_t>(os::unix_ms()))) ctx_dirty = true;
             if (ctx_dirty && Clock::now() - last_sent >= 1s) {
@@ -1461,6 +1467,18 @@ void Host::agents_loop() {
                 broadcast(out);
             }
         }
+    }
+}
+
+void Host::check_agent_twin(const proto::ProcessInfo& pi) {
+    const uint32_t twin = keeper_->agent_twin(pi, [](uint32_t pid) { return os::process_start_time(pid); });
+    const uint32_t was = agent_twin_.exchange(twin);
+    if (twin == was) return;
+    if (twin) {
+        log::warn("agents", "agent twin: the agent of " + o_.id.str() + " runs a conversation that process " +
+                                std::to_string(twin) + " started first");
+    } else {
+        log::info("agents", "agent twin: " + o_.id.str() + " runs its conversation alone again");
     }
 }
 

@@ -139,6 +139,7 @@ private:
     Button* close_ = nullptr;
     Badge* zoom_pill_ = nullptr;
     Badge* ro_pill_ = nullptr;   // pane.read_only
+    Badge* twin_pill_ = nullptr;   // the agent's conversation also runs elsewhere, started there first
     Box* exit_box_ = nullptr;
     Label* exit_label_ = nullptr;
     Box* asleep_ = nullptr;          // the sleeping agent's notice over the terminal

@@ -176,9 +176,14 @@ std::optional<AgentSessionInfo> ClaudeSessionFiles::session_of(const SessionQuer
 }
 
 bool ClaudeSessionFiles::session_is_running(std::string_view session_id) const {
+    return !processes_of(session_id).empty();
+}
+
+std::vector<std::uint32_t> ClaudeSessionFiles::processes_of(std::string_view session_id) const {
+    std::vector<std::uint32_t> out;
     const std::string dir = join_path(config_dir_, "sessions");
     auto entries = fs_.list_dir(dir);
-    if (!entries) return false;
+    if (!entries) return out;
     for (const DirEntry& e : *entries) {
         if (e.is_dir || !ends_with(e.name, ".json")) continue;
         auto pid = parse_pid(std::string_view(e.name).substr(0, e.name.size() - 5));
@@ -189,9 +194,9 @@ bool ClaudeSessionFiles::session_is_running(std::string_view session_id) const {
         if (auto started = probe_.start_time(*pid); started && e.mtime_ns != 0) {
             if (*started > non_negative(e.mtime_ns) + kTolerance) continue;
         }
-        return true;
+        out.push_back(*pid);
     }
-    return false;
+    return out;
 }
 
 bool ClaudeSessionFiles::is_ready(const SessionQuery& q) const {

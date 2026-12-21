@@ -83,6 +83,17 @@ bool agent_is_ready(std::span<const ProcessFacts> chain, std::string_view agent_
     return src != nullptr && src->is_ready(query_for(chain[m->index], pane_cwd));
 }
 
+std::optional<RunningSession> running_session(std::span<const ProcessFacts> chain, std::string_view pane_cwd,
+                                              const AgentRegistry& registry, const CommandLineFetch& fetch) {
+    auto m = recognize_chain(chain, registry, fetch);
+    if (!m || !m->agent) return std::nullopt;
+    const ISessionSource* src = registry.source(m->agent->id);
+    if (src == nullptr) return std::nullopt;
+    auto info = src->session_of(query_for(chain[m->index], pane_cwd));
+    if (!info || info->session_id.empty()) return std::nullopt;
+    return RunningSession{std::string(m->agent->id), info->session_id, chain[m->index].pid};
+}
+
 std::optional<bool> agent_reports_busy(std::span<const ProcessFacts> chain, std::string_view agent_id,
                                        std::string_view pane_cwd, const AgentRegistry& registry,
                                        const CommandLineFetch& fetch) {
