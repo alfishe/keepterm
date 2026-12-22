@@ -267,6 +267,9 @@ struct ProcessInfo {
     std::string cwd;
     std::string cwd_source;
     std::string backend;
+    // Why the session does not run on the backend it asked for (Windows: OpenConsole failed to
+    // start and ConPTY or the agent took over); empty = it does.
+    std::string backend_note;
     uint8_t containment_kind = 5;   // kt::resources::ContainmentKind, None
     std::string containment_handle;
     std::optional<uint32_t> agent_pid;

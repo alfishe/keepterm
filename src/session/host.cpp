@@ -308,6 +308,8 @@ private:
     uint32_t next_snapshot_id_ = 1;
     CwdTracker cwd_;
     RecoveryRecord record_;
+    std::string backend_note_;   // ProcessInfo::backend_note; set once at the spawn
+    std::string oc_skipped_;     // Windows: the reason in the marker of an earlier OpenConsole failure
     bool record_dirty_ = false;
     uint64_t output_since_checkpoint_ = 0;
     uint64_t output_total_ = 0;   // under mu_: all output, for the quiet-time memory release
@@ -672,6 +674,25 @@ Result<void> Host::setup() {
     if (!l) return Unexpected(l.error());
     listener_ = std::move(*l);
 
+#ifdef _WIN32
+    // keepterm-conhost failed in an earlier host of this boot and this keepterm build: do not try
+    // it again in every new session (each start that fails costs up to 10 s). A reboot or another
+    // build tries again; an explicit --pty=openconsole always does.
+    const std::string oc_marker = os::join(paths_.runtime, "openconsole-failed");
+    std::string oc_key = std::string(KT_VERSION) + " " + os::hex(os::boot_id().bytes);
+    {
+        std::error_code ec;
+        const auto t = std::filesystem::last_write_time(platform::paths::from_utf8(os::self_exe()), ec);
+        if (!ec) oc_key += " " + std::to_string(t.time_since_epoch().count());
+        oc_key += "\n";
+    }
+    if (o_.backend == pty::BackendChoice::Auto && o_.ext.openconsole) {
+        if (auto f = os::read_file(oc_marker, 4096); f && f->starts_with(oc_key)) {
+            o_.ext.openconsole = false;
+            oc_skipped_ = f->substr(oc_key.size());
+        }
+    }
+#endif
     // The child.
     pty::SpawnSpec spec = shell_spec(o_);
     spec.cwd = start_cwd;
@@ -706,6 +727,16 @@ Result<void> Host::setup() {
     if (!child) return Unexpected(child.error());
     pty_ = std::move(*child);
     record_.backend = backend_name(pty_->kind());
+#ifdef _WIN32
+    if (pty_->kind() != pty::BackendKind::OpenConsole) {
+        if (std::string why = pty::openconsole_failure(); !why.empty()) {
+            backend_note_ = "OpenConsole failed: " + why + "; using " + record_.backend;
+            if (auto w = os::write_file_atomic(oc_marker, oc_key + why); !w) log::warn("host", "openconsole marker: " + w.error().what);
+        } else if (!oc_skipped_.empty()) {
+            backend_note_ = "OpenConsole failed in an earlier session: " + oc_skipped_ + "; using " + record_.backend;
+        }
+    }
+#endif
     record_.cols = o_.size.cols;
     record_.rows = o_.size.rows;
     record_.updated_unix_ms = os::unix_ms();
@@ -1173,6 +1204,7 @@ proto::ProcessInfo Host::process_info_locked(const Result<pty::Pid>& fg) {
     pi.cwd = cwd_.cwd();
     pi.cwd_source = std::string(to_string(cwd_.source()));
     pi.backend = record_.backend;
+    pi.backend_note = backend_note_;
     pi.shell_kind = std::string(pty::to_string(pty::classify_shell(record_.shell).kind));
     pi.last_input_ns = last_input_ns_;
     pi.reclaims = reclaims_.load();

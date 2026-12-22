@@ -2292,6 +2292,7 @@ public:
                     d.set("saved_agent", cs(pi->saved_agent));
                     d.set("agent_session", cs(pi->saved_agent_session));
                     d.set("agent_resume", CJ::boolean(pi->agent_restore));
+                    if (!pi->backend_note.empty()) d.set("backend_note", cs(pi->backend_note));
                     if (pi->agent_twin_pid) {
                         d.set("agent_twin_pid", CJ::integer(pi->agent_twin_pid));
                         d.set("agent_twin", cs(pi->agent_twin.empty() ? std::string("another terminal") : pi->agent_twin));
@@ -5511,6 +5512,13 @@ private:
                 rt_->audit().observe_agent(id, ws::AgentObservation{s.agent, s.command, s.cwd, s.saved_agent,
                                                                     s.saved_agent_session, s.saved_agent_dir});
             }
+            // OpenConsole failed in a host (Windows): say so once per launch; inspect has the reason.
+            if (!backend_note_shown_ && !it->second.backend_note.empty()) {
+                backend_note_shown_ = true;
+                ui::ToastSpec t{"Fast console turned off", it->second.backend_note, ui::Icon::alert, ui::Tone::failure};
+                t.duration = std::chrono::seconds(8);
+                ui::show_toast(*uiw_, t);
+            }
             f = it->second;
         }
         // An account's limits are shared by its sessions: keep the newest report per agent.
@@ -6089,6 +6097,7 @@ private:
     std::unique_ptr<WorkspaceAdapter> adapter_;
     std::map<ui::PaneKey, std::unique_ptr<PaneSession>> panes_;
     std::map<ui::PaneKey, PaneStats> facts_;
+    bool backend_note_shown_ = false;   // the "fast console turned off" toast, once per launch
     mutable std::pair<ws::ProjectId, bool> has_file_cache_{};
     mutable std::chrono::steady_clock::time_point has_file_at_{};
     std::map<std::string, ui::SessionTree> trees_;   // by session id, from the monitor
