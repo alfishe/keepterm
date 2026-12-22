@@ -2293,6 +2293,8 @@ public:
                     d.set("agent_session", cs(pi->saved_agent_session));
                     d.set("agent_resume", CJ::boolean(pi->agent_restore));
                     if (!pi->backend_note.empty()) d.set("backend_note", cs(pi->backend_note));
+                    if (!pi->asleep.empty()) d.set("asleep", cs(pi->asleep));
+                    if (!pi->wake_error.empty()) d.set("wake_error", cs(pi->wake_error));
                     if (pi->agent_twin_pid) {
                         d.set("agent_twin_pid", CJ::integer(pi->agent_twin_pid));
                         d.set("agent_twin", cs(pi->agent_twin.empty() ? std::string("another terminal") : pi->agent_twin));

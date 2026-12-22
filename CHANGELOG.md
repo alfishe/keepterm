@@ -15,6 +15,13 @@ start a new empty `[Unreleased]`, and push the tag `vX.Y.Z`.
   console host as before, keepterm says so once ("Fast console turned off", the reason in `keepterm pane inspect`),
   and new panes skip it until the next reboot or keepterm update.
 
+- **An agent that cannot wake stays asleep and says why.** When the first key cannot start a sleeping agent (its
+  project folder is on a disk that is not mounted, or the agent is not installed any more), the pane stays asleep
+  with its conversation kept, the notice says why, and the next key tries again. Before, the pane woke to a bare
+  shell and the conversation was forgotten 15 s later. A restore after a reboot does the same, and an agent that is
+  not found is noticed in 5 s instead of after the 10-minute ready wait. "Forget agent session" on a sleeping pane
+  now gives the pane back to the shell at once.
+
 - **Faster terminal parsing everywhere.** Plain text is parsed and stored in history in fewer instructions per
   character; with the history store on, output loses no measurable speed on Windows and Linux.
 

@@ -247,7 +247,8 @@ private:
     // Puts the pane to sleep with `rec` as its agent (no process to end): the clients see it
     // asleep and the first key starts it. For a restore of a pane that slept, and for a restore
     // that did not get the agent going while the shell waits idle.
-    void enter_sleep(const agents::AgentResume& rec, uint64_t since, uint64_t memory, const std::string& why);
+    void enter_sleep(const agents::AgentResume& rec, uint64_t since, uint64_t memory, const std::string& why,
+                     const std::string& wake_error = {});
     // agents.restore_awake_within: why the restored agent comes back asleep (no window shows the
     // pane and it was idle longer), empty when it resumes.
     std::string lazy_restore_reason();
@@ -367,6 +368,7 @@ private:
     bool asleep_shown_ = false;
     uint64_t asleep_since_ = 0;    // under mu_: Unix seconds the agent was ended
     uint64_t asleep_memory_ = 0;   // under mu_: what its process tree held then (bytes, 0 = unknown)
+    std::string wake_error_;       // under mu_: why the last wake did not start it (it sleeps on)
     std::atomic<bool> sleeping_{false};
     // Input is never held for long: from a wake until the agent is ready (then the held keys go
     // to it), kWakeAskGrace after its process runs when it is not ready by then, kWakeHoldMax at
@@ -1214,6 +1216,7 @@ proto::ProcessInfo Host::process_info_locked(const Result<pty::Pid>& fg) {
         pi.asleep = asleep_->agent;
         pi.asleep_since = asleep_since_;
         pi.asleep_memory = asleep_memory_;
+        pi.wake_error = wake_error_;
     }
     pi.hibernations = hibernations_.load();
     pi.agent_twin_pid = agent_twin_.load();
@@ -1386,8 +1389,10 @@ void Host::agents_loop() {
             // A restore that did not get the agent going (the shell was slow to start, a busy
             // machine after a reboot) leaves the pane asleep once its shell waits idle: the
             // first key tries again. Not when the user typed, or the agent cannot start here.
-            const bool retry = outcome == "the pane has no foreground process" || outcome == "the pane runs another program" ||
-                               outcome == "the shell is not idle" || outcome == "not ready in time";
+            const bool later = AgentKeeper::retry_later(outcome);
+            const bool retry = later || outcome == "the pane has no foreground process" ||
+                               outcome == "the pane runs another program" || outcome == "the shell is not idle" ||
+                               outcome == "not ready in time";
             if (retry) {
                 const auto deadline = Clock::now() + 120s;
                 while (!stopping_ && !ended_ && Clock::now() < deadline && last_input_ns_.load() == input_mark) {
@@ -1396,7 +1401,7 @@ void Host::agents_loop() {
                         enter_sleep(*restore_agent_, static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::seconds>(
                                                                                 std::chrono::system_clock::now().time_since_epoch())
                                                                                 .count()),
-                                    0, "the restore ended with: " + outcome);
+                                    0, "the restore ended with: " + outcome, later ? outcome : std::string());
                         break;
                     }
                     std::this_thread::sleep_for(500ms);
@@ -1571,6 +1576,7 @@ bool Host::hibernate_agent(const char* why, bool& said) {
         std::lock_guard lk(mu_);
         asleep_ = rec;
         asleep_shown_ = false;
+        wake_error_.clear();
     }
     {
         std::lock_guard hl(hold_mu_);
@@ -1636,7 +1642,8 @@ void Host::note_activity(const AgentSettings& s) {
     mark_record_dirty();
 }
 
-void Host::enter_sleep(const agents::AgentResume& rec, uint64_t since, uint64_t memory, const std::string& why) {
+void Host::enter_sleep(const agents::AgentResume& rec, uint64_t since, uint64_t memory, const std::string& why,
+                       const std::string& wake_error) {
     {
         std::lock_guard hl(hold_mu_);
         held_.clear();
@@ -1648,6 +1655,7 @@ void Host::enter_sleep(const agents::AgentResume& rec, uint64_t since, uint64_t 
         asleep_shown_ = true;
         asleep_since_ = since;
         asleep_memory_ = memory;
+        wake_error_ = wake_error;
         record_.asleep_since = since;
         record_.asleep_memory = memory;
         mark_record_dirty();
@@ -1676,6 +1684,7 @@ std::size_t Host::release_held(bool deliver, std::string_view why) {
         rec = asleep_;
         asleep_.reset();
         asleep_shown_ = false;
+        wake_error_.clear();
         record_.asleep_since = record_.asleep_memory = 0;
         mark_record_dirty();
     }
@@ -1730,6 +1739,30 @@ void Host::wake_agent() {
         guard.join();
     }
     const bool up = outcome == "ready" || outcome == "already running";
+    // A cause the user fixes outside the pane (a disk that is not mounted, the agent not on
+    // PATH): it sleeps on with its record, says why, and the next key tries again. The keys typed
+    // for it are dropped. Not when the hold has ended already (the keys go to the shell).
+    if (rec && !up && AgentKeeper::retry_later(outcome)) {
+        std::size_t n = 0;
+        bool still = false;
+        {
+            std::lock_guard hl(hold_mu_);
+            still = sleeping_;
+            if (still) {
+                n = held_.size();
+                held_.clear();
+            }
+        }
+        if (still) {
+            {
+                std::lock_guard lk(mu_);
+                wake_error_ = outcome;
+            }
+            log::info("agents", "agent wake: " + rec->agent + " " + rec->session_id + " in " + o_.id.str() +
+                                    ": it sleeps on (" + outcome + "), " + std::to_string(n) + " held bytes dropped");
+            return;
+        }
+    }
     std::size_t dropped = 0;
     {
         // The held keys go first, then sleeping_ ends: a reader that saw it set waits here and
@@ -1751,6 +1784,7 @@ void Host::wake_agent() {
         std::lock_guard lk(mu_);
         asleep_.reset();
         asleep_shown_ = false;
+        wake_error_.clear();
         record_.asleep_since = record_.asleep_memory = 0;
         mark_record_dirty();
     }
@@ -2004,10 +2038,15 @@ void Host::client_reader(std::shared_ptr<Client> c) {
                 if (!proto::decode(p, so)) break;
                 // The pane's agent session (the pane and sidebar menus).
                 if (so.key == "agent.forget") {
-                    std::lock_guard lk(mu_);
-                    if (auto a = agent_record_from_json(record_.agent)) agent_forgotten_ = a->session_id;
-                    record_.agent = json::Value::null();
-                    mark_record_dirty();
+                    {
+                        std::lock_guard lk(mu_);
+                        if (auto a = agent_record_from_json(record_.agent)) agent_forgotten_ = a->session_id;
+                        record_.agent = json::Value::null();
+                        mark_record_dirty();
+                    }
+                    // A sleeping agent is forgotten too: the pane is the shell's again.
+                    wake_cancel_ = true;
+                    (void)release_held(false, "its session was forgotten");
                     break;
                 }
                 if (so.key == "agent.restore") {

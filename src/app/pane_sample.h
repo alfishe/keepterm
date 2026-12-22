@@ -25,6 +25,7 @@ struct PaneSample {
     bool at_prompt = false;
     std::string asleep;   // the agent the host ended for being idle (agents.hibernate); "" = none
     uint64_t asleep_since = 0, asleep_memory = 0;   // when (Unix s) and what its tree held (bytes); 0 = unknown
+    std::string wake_error;   // why the last wake did not start it (it sleeps on); "" = none
     uint32_t agent_twin_pid = 0;   // the process that runs the agent's conversation and started it first
     std::string backend_note;      // ProcessInfo::backend_note: the PTY backend it asked for failed
     // The foreground command line (the shell's child: argv joined by spaces, a login '-' dropped),

@@ -46,6 +46,9 @@ struct AgentPane {
 // The restore step timings (tests shorten them).
 struct RestoreTimings {
     std::chrono::milliseconds foreground{30'000}, idle{20'000}, settle{1'500}, poll{500}, ready_poll{1'000};
+    // After the typed line: the shell still (or again) waits at its prompt this long and no agent
+    // ran = the agent did not start (not on PATH, `cd` failed). Shorter than the wake's 10 s hold.
+    std::chrono::milliseconds start{5'000};
 };
 
 class AgentKeeper {
@@ -71,6 +74,9 @@ public:
     // foreground (before it says it is ready: it may first ask its user something).
     std::string restore(const agents::AgentResume& record, std::string_view session_id,
                         const std::function<void()>& started = {});
+    // An outcome the user can fix outside the pane (the folder is on a disk that is not mounted,
+    // the agent is not on PATH): the pane stays asleep with its record, the next key tries again.
+    static bool retry_later(std::string_view outcome);
 
     // agents.hibernate: the process of `rec`'s agent when it runs in the foreground chain of `pi`,
     // can be resumed and says it waits for input; nullopt otherwise.

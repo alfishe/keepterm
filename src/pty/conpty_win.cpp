@@ -583,6 +583,21 @@ Result<ClientReport> read_client_report(HANDLE pipe, HANDLE conhost, DWORD ms) {
 
 bool conpty_available() { return api() != nullptr; }
 
+bool console_driver_available() {
+    // The console driver (\Device\ConDrv) came with Windows 8 (6.2). RtlGetVersion, not
+    // GetVersionExW: it reports the real version whatever the manifest says.
+    static const bool yes = [] {
+        using Fn = LONG(WINAPI*)(OSVERSIONINFOW*);
+        OSVERSIONINFOW v{};
+        v.dwOSVersionInfoSize = sizeof v;
+        HMODULE nt = ::GetModuleHandleW(L"ntdll.dll");
+        auto fn = nt ? reinterpret_cast<Fn>(reinterpret_cast<void*>(::GetProcAddress(nt, "RtlGetVersion"))) : nullptr;
+        if (!fn || fn(&v) != 0) return true;   // unknown: let the start decide (the fallback catches it)
+        return v.dwMajorVersion > 6 || (v.dwMajorVersion == 6 && v.dwMinorVersion >= 2);
+    }();
+    return yes;
+}
+
 std::optional<std::wstring> openconsole_path() {
     wchar_t buf[MAX_PATH * 2];
     // Tests point at the build's copy; the variable never reaches a child (build_environment).

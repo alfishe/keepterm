@@ -78,6 +78,7 @@ struct PaneItem {
     std::string asleep;       // the agent the host ended for being idle; its first key wakes it
     uint64_t asleep_since = 0;    // when the host ended it (Unix seconds), 0 = unknown
     uint64_t asleep_memory = 0;   // what its process tree held then (bytes), 0 = unknown
+    std::string wake_error;       // why the last wake did not start it (it sleeps on); "" = none
     // Another process runs the agent's conversation and started it first (0: none), and where:
     // the other pane's title, or empty when it is no pane of keepterm (another terminal).
     uint32_t agent_twin_pid = 0;

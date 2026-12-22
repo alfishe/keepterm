@@ -23,8 +23,10 @@
 #include "../../host/tracing.hpp"
 
 #include "../../renderer/base/renderer.hpp"
+#ifndef KT_CONHOST_HEADLESS
 #include "../../renderer/gdi/gdirenderer.hpp"
 #include "../../renderer/atlas/AtlasEngine.h"
+#endif
 
 #include "../inc/ServiceLocator.hpp"
 #include "../../types/inc/Viewport.hpp"
@@ -62,7 +64,7 @@ Window::~Window()
 {
     // MSFT:40226902 - HOTFIX shutdown on OneCore, by leaking the renderer, thereby
     // reducing the change for existing race conditions to turn into deadlocks.
-#ifndef NDEBUG
+#if !defined(NDEBUG) && !defined(KT_CONHOST_HEADLESS)
     delete pGdiEngine;
     delete pAtlasEngine;
 #endif
@@ -200,6 +202,10 @@ void Window::_UpdateSystemMetrics() const
     // Ensure we have appropriate system metrics before we start constructing the window.
     _UpdateSystemMetrics();
 
+#ifdef KT_CONHOST_HEADLESS
+    // keepterm-conhost runs headless only: it never makes a window, so it has no window renderer.
+    status = STATUS_NOT_SUPPORTED;
+#else
     const auto useDx = pSettings->GetUseDx();
     try
     {
@@ -218,6 +224,7 @@ void Window::_UpdateSystemMetrics() const
     {
         status = NTSTATUS_FROM_HRESULT(wil::ResultFromCaughtException());
     }
+#endif
 
     if (SUCCEEDED_NTSTATUS(status))
     {
@@ -302,6 +309,7 @@ void Window::_UpdateSystemMetrics() const
         {
             _hWnd = hWnd;
 
+#ifndef KT_CONHOST_HEADLESS
             if (pAtlasEngine)
             {
                 const auto hr = pAtlasEngine->SetHwnd(hWnd);
@@ -312,6 +320,7 @@ void Window::_UpdateSystemMetrics() const
                 const auto hr = pGdiEngine->SetHwnd(hWnd);
                 status = NTSTATUS_FROM_HRESULT(hr);
             }
+#endif
 
             if (SUCCEEDED_NTSTATUS(status))
             {

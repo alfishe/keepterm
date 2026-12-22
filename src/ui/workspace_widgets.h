@@ -147,6 +147,7 @@ private:
     Label* asleep_text_ = nullptr;
     Button* asleep_wake_ = nullptr;
     bool waking_ = false;            // Wake was pressed; the notice goes once the agent runs
+    std::string wake_error_;         // the wake failure shown: a new one ends `waking_`
     TerminalWidget* term_ = nullptr;
     bool focused_ = false, multi_ = false;
     TagColor color_;              // the pane's shown color: its header bar and focus frame

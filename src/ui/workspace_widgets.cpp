@@ -631,12 +631,14 @@ void PaneFrame::update(const PaneItem& p, bool focused, bool multi, bool zoomed)
     exit_box_->set_visible(p.exited);
     const bool asleep = !p.exited && !p.asleep.empty();
     asleep_->set_visible(asleep);
-    if (!asleep) waking_ = false;
+    if (!asleep || p.wake_error != wake_error_) waking_ = false;   // woke, or the wake failed
+    wake_error_ = asleep ? p.wake_error : std::string();
     if (asleep) {
         // Below the header: its buttons (close, zoom) stay usable.
         asleep_->style().inset = Insets{0, show_header ? 20.0f : 0.0f, 0, 0};
         asleep_title_->set_text(agent_title(p.asleep) + std::string(tr(" is asleep")));
         asleep_text_->set_text(asleep_facts(p, static_cast<uint64_t>(std::time(nullptr))));
+        asleep_text_->set_tooltip(p.wake_error.empty() ? std::string() : asleep_text_->text());   // a long path is cut
         if (!waking_) {
             asleep_wake_->set_label(std::string(tr("Wake")));
             asleep_wake_->set_enabled(true);
@@ -1289,6 +1291,7 @@ std::string asleep_facts(const PaneItem& p, uint64_t now_s) {
     std::string s;
     const std::string dot = " \xC2\xB7 ";
     if (p.asleep_since) s = std::string(tr("Since ")) + local_when(p.asleep_since, now_s);
+    if (!p.wake_error.empty()) return std::string(tr("Could not wake it: ")) + p.wake_error + dot + std::string(tr("any key tries again"));
     if (p.asleep_memory) s += (s.empty() ? "" : dot) + format_bytes(p.asleep_memory) + std::string(tr(" freed"));
     return s + (s.empty() ? "" : dot) + std::string(tr("any key wakes it"));
 }

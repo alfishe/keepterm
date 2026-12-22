@@ -1,12 +1,13 @@
 # keepterm-conhost: the headless console host of the OpenConsole PTY backend,
 # built from the vendored OpenConsole (third_party/openconsole, microsoft/terminal v1.25.3521.0,
 # MIT) with WIL, GSL and fmt from source. Windows only. The libraries follow the upstream MSBuild
-# projects one to one (the lists were generated from them). One local patch, in
-# third_party/openconsole/patches/: the client report of client_report.cpp.
+# projects (the lists were generated from them), without the window renderers. Two local patches, in
+# third_party/openconsole/patches/: the client report of client_report.cpp, and no window renderer
+# in the window code (headless only).
 #
 # Its own directory, so that keepterm's API-baseline definitions (_WIN32_WINNT, NTDDI_VERSION of
-# 14393, WIN32_LEAN_AND_MEAN, NOMINMAX) do not reach this code: it is built against the full SDK and
-# checked at run time (a console host that fails to start falls back), like upstream.
+# 14393, WIN32_LEAN_AND_MEAN, NOMINMAX) do not reach this code: it is built against the full SDK, like
+# upstream; at run time a console host that does not start is not used (the failure marker).
 
 set_property(DIRECTORY PROPERTY COMPILE_DEFINITIONS "")
 set(KT_OC "${PROJECT_SOURCE_DIR}/third_party/openconsole")
@@ -14,8 +15,8 @@ set(KT_TP "${PROJECT_SOURCE_DIR}/third_party")
 set(KT_OC_GEN "${CMAKE_CURRENT_BINARY_DIR}/gen")
 file(MAKE_DIRECTORY ${KT_OC_GEN})
 
-# Generated sources: the feature flags (force-included everywhere, as upstream), the MIDL headers of
-# the handoff interfaces, the atlas renderer's shaders.
+# Generated sources: the feature flags (force-included everywhere, as upstream) and the MIDL headers of
+# the handoff interfaces.
 add_custom_command(OUTPUT ${KT_OC_GEN}/TilFeatureStaging.h
     COMMAND powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy ByPass
             -File ${KT_OC}/tools/Generate-FeatureStagingHeader.ps1 ${KT_OC}/src/features.xml
@@ -29,16 +30,6 @@ foreach(idl IConsoleHandoff ITerminalHandoff)
                 /I ${KT_OC}/src/host/proxy ${KT_OC}/src/host/proxy/${idl}.idl
         DEPENDS ${KT_OC}/src/host/proxy/${idl}.idl)
     list(APPEND kt_oc_generated ${KT_OC_GEN}/${idl}.h ${KT_OC_GEN}/${idl}_i.c)
-endforeach()
-foreach(sh shader_ps:ps_4_0 shader_vs:vs_4_0 custom_shader_ps:ps_4_0 custom_shader_vs:vs_4_0)
-    string(REPLACE ":" ";" parts ${sh})
-    list(GET parts 0 name)
-    list(GET parts 1 prof)
-    add_custom_command(OUTPUT ${KT_OC_GEN}/${name}.h
-        COMMAND fxc /nologo /T ${prof} /E main /Vn ${name} /O3 /Qstrip_debug /Qstrip_reflect
-                /Fh ${KT_OC_GEN}/${name}.h ${KT_OC}/src/renderer/atlas/${name}.hlsl
-        DEPENDS ${KT_OC}/src/renderer/atlas/${name}.hlsl)
-    list(APPEND kt_oc_generated ${KT_OC_GEN}/${name}.h)
 endforeach()
 add_custom_target(kt_oc_gen DEPENDS ${kt_oc_generated})
 
@@ -55,10 +46,10 @@ add_executable(keepterm-conhost WIN32
 )
 target_include_directories(keepterm-conhost PRIVATE ${KT_OC}/src/host)
 add_dependencies(keepterm-conhost kt_oc_gen)
-target_link_libraries(keepterm-conhost PRIVATE kt_oc_buffer_out kt_oc_interactivity_base kt_oc_interactivity_win32 kt_oc_internal kt_oc_propslib kt_oc_renderer_base kt_oc_renderer_atlas kt_oc_renderer_gdi kt_oc_server kt_oc_terminal_adapter kt_oc_terminal_parser kt_oc_tsf kt_oc_types kt_oc_host kt_oc_audio_midi)
+target_link_libraries(keepterm-conhost PRIVATE kt_oc_buffer_out kt_oc_interactivity_base kt_oc_interactivity_win32 kt_oc_internal kt_oc_propslib kt_oc_renderer_base kt_oc_server kt_oc_terminal_adapter kt_oc_terminal_parser kt_oc_tsf kt_oc_types kt_oc_host kt_oc_audio_midi)
 target_link_libraries(keepterm-conhost PRIVATE imm32.lib winmm.lib)
 target_sources(keepterm-conhost PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/icu_stub.cpp ${CMAKE_CURRENT_SOURCE_DIR}/client_report.cpp)
-target_link_libraries(keepterm-conhost PRIVATE bcrypt d3d11 dxgi d2d1 d3dcompiler dwrite shcore ntdll pathcch shlwapi propsys runtimeobject uiautomationcore version synchronization)
+target_link_libraries(keepterm-conhost PRIVATE bcrypt shcore ntdll pathcch shlwapi propsys runtimeobject uiautomationcore version synchronization)
 
 add_library(kt_oc_buffer_out STATIC
     ${KT_OC}/src/buffer/out/cursor.cpp
@@ -111,24 +102,9 @@ add_library(kt_oc_interactivity_win32 STATIC
 target_include_directories(kt_oc_interactivity_win32 PRIVATE ${KT_OC}/src/inc)
 target_compile_definitions(kt_oc_interactivity_win32 PRIVATE _WINDLL)
 add_dependencies(kt_oc_interactivity_win32 kt_oc_gen)
-target_link_libraries(kt_oc_interactivity_win32 PRIVATE kt_oc_renderer_atlas)
-
-add_library(kt_oc_renderer_atlas STATIC
-    ${KT_OC}/src/renderer/atlas/AtlasEngine.cpp
-    ${KT_OC}/src/renderer/atlas/AtlasEngine.api.cpp
-    ${KT_OC}/src/renderer/atlas/AtlasEngine.r.cpp
-    ${KT_OC}/src/renderer/atlas/Backend.cpp
-    ${KT_OC}/src/renderer/atlas/BackendD2D.cpp
-    ${KT_OC}/src/renderer/atlas/BackendD3D.cpp
-    ${KT_OC}/src/renderer/atlas/BuiltinGlyphs.cpp
-    ${KT_OC}/src/renderer/atlas/dwrite_helpers.cpp
-    ${KT_OC}/src/renderer/atlas/DWriteTextAnalysis.cpp
-    ${KT_OC}/src/renderer/atlas/pch.cpp
-    ${KT_OC}/src/renderer/atlas/stb_rect_pack.cpp
-    ${KT_OC}/src/renderer/atlas/wic.cpp
-)
-target_include_directories(kt_oc_renderer_atlas PRIVATE ${KT_OC}/oss/stb)
-add_dependencies(kt_oc_renderer_atlas kt_oc_gen)
+# Headless only: the window code keeps no window renderer (patches/0002), so neither the atlas
+# (Direct3D, Direct2D, DirectWrite) nor the GDI renderer is built.
+target_compile_definitions(kt_oc_interactivity_win32 PRIVATE KT_CONHOST_HEADLESS)
 
 add_library(kt_oc_internal STATIC
     ${KT_OC}/src/internal/stubs.cpp
@@ -154,15 +130,6 @@ add_library(kt_oc_renderer_base STATIC
     ${KT_OC}/src/renderer/base/renderer.cpp
 )
 add_dependencies(kt_oc_renderer_base kt_oc_gen)
-
-add_library(kt_oc_renderer_gdi STATIC
-    ${KT_OC}/src/renderer/gdi/invalidate.cpp
-    ${KT_OC}/src/renderer/gdi/math.cpp
-    ${KT_OC}/src/renderer/gdi/paint.cpp
-    ${KT_OC}/src/renderer/gdi/state.cpp
-)
-add_dependencies(kt_oc_renderer_gdi kt_oc_gen)
-target_link_libraries(kt_oc_renderer_gdi PRIVATE usp10.lib)
 
 add_library(kt_oc_server STATIC
     ${KT_OC}/src/server/ApiDispatchers.cpp

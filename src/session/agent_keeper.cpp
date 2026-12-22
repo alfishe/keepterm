@@ -191,23 +191,37 @@ std::string AgentKeeper::restore(const agents::AgentResume& rec, std::string_vie
     // Step 13: ready.
     const auto ready_timeout = std::chrono::milliseconds(static_cast<int64_t>(
         static_cast<double>(std::chrono::duration_cast<std::chrono::milliseconds>(d->ready_timeout).count()) * scale));
-    bool told = false;
+    // The shell back at its prompt with no agent seen: after it ran something (bash forks for a
+    // command it cannot find), or `start` after the line (a builtin `cd` that failed).
+    bool told = false, seen = false, left_prompt = false, not_started = false;
+    const auto typed_at = pane_.now();
     const bool ready = wait_until(ready_timeout, timings_.ready_poll, [&] {
         if (!refresh()) return false;
         const auto facts = facts_of(*pi);
-        if (!told && started) {
-            if (auto m = agents::recognize_chain(facts, *reg); m && m->agent->id == rec.agent) {
+        if (auto m = agents::recognize_chain(facts, *reg); m && m->agent->id == rec.agent) {
+            seen = true;
+            if (!told && started) {
                 told = true;
                 started();
             }
         }
+        if (!seen) {
+            if (!idle_shell(*pi)) left_prompt = true;
+            else if (left_prompt || pane_.now() - typed_at >= timings_.start) return not_started = true;
+        }
         return agents::agent_is_ready(facts, rec.agent, pi->cwd, *reg);
     });
+    if (not_started) return done("the agent did not start", true);
     if (!told && started && ready) started();
     if (!ready) return done(pane_.cancelled() ? "the terminal is not live" : "not ready in time");
     // Step 14: settle after ready (Qoder).
     if (d->post_ready_settle.count() > 0) pane_.sleep(std::chrono::duration_cast<std::chrono::milliseconds>(d->post_ready_settle));
     return done("ready");
+}
+
+bool AgentKeeper::retry_later(std::string_view outcome) {
+    return outcome == "the agent did not start" ||
+           (outcome.starts_with("directory ") && outcome.ends_with(" is gone"));
 }
 
 std::optional<proto::ChainEntry> AgentKeeper::idle_agent(const proto::ProcessInfo& pi, const agents::AgentResume& rec) const {

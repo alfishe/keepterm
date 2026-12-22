@@ -39,10 +39,11 @@ BackendKind resolve_backend(BackendChoice choice, const ExtendedOptions& ext) {
         case BackendChoice::Agent: return BackendKind::ConsoleAgent;
         case BackendChoice::ConPty: return BackendKind::ConPty;
         default:
-            // OpenConsole needs the setting and keepterm-conhost.exe; a failure in this process
-            // turns it off for the rest of the process. Then feature detection: ConPTY's three
-            // functions must resolve.
-            if (ext.openconsole && !g_openconsole_failed && win::openconsole_path()) return BackendKind::OpenConsole;
+            // OpenConsole needs the setting, keepterm-conhost.exe and the console driver (Windows 8
+            // or later); a failure in this process turns it off for the rest of the process. Then
+            // feature detection: ConPTY's three functions must resolve.
+            if (ext.openconsole && !g_openconsole_failed && win::console_driver_available() && win::openconsole_path())
+                return BackendKind::OpenConsole;
             return fallback_kind();
     }
 }

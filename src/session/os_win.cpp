@@ -761,8 +761,15 @@ void LazyPages::discard(std::size_t off, std::size_t len) {
     const std::size_t a = (off + pg - 1) / pg * pg, b = (off + len) / pg * pg;
     if (b <= a) return;
     // Windows 8.1 and later: the pages leave the working set and stay committed, so the next
-    // write cannot fail for want of commit. Not a fallible decommit and recommit.
-    (void)::DiscardVirtualMemory(p_ + a, b - a);
+    // write cannot fail for want of commit. Not a fallible decommit and recommit. Resolved at run
+    // time (Windows 7 has no such export); there MEM_RESET marks them discardable instead.
+    using DiscardFn = DWORD(WINAPI*)(PVOID, SIZE_T);
+    static const DiscardFn discard_fn = [] {
+        HMODULE k = ::GetModuleHandleW(L"kernel32.dll");
+        return k ? reinterpret_cast<DiscardFn>(reinterpret_cast<void*>(::GetProcAddress(k, "DiscardVirtualMemory"))) : nullptr;
+    }();
+    if (discard_fn) (void)discard_fn(p_ + a, b - a);
+    else (void)::VirtualAlloc(p_ + a, b - a, MEM_RESET, PAGE_READWRITE);
 }
 
 std::size_t LazyPages::resident_bytes() const {
@@ -782,9 +789,16 @@ void release_free_memory() {
 }
 
 uint64_t heap_in_use() {
+    // Resolved at run time: not every Windows the app runs on exports it (0 = unknown).
+    using SummaryFn = BOOL(WINAPI*)(HANDLE, DWORD, LPHEAP_SUMMARY);
+    static const SummaryFn summary_fn = [] {
+        HMODULE k = ::GetModuleHandleW(L"kernel32.dll");
+        return k ? reinterpret_cast<SummaryFn>(reinterpret_cast<void*>(::GetProcAddress(k, "HeapSummary"))) : nullptr;
+    }();
+    if (!summary_fn) return 0;
     HEAP_SUMMARY hs{};
     hs.cb = sizeof hs;
-    if (!::HeapSummary(::GetProcessHeap(), 0, &hs)) return 0;
+    if (!summary_fn(::GetProcessHeap(), 0, &hs)) return 0;
     return hs.cbAllocated;
 }
 
