@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <optional>
 #include <vector>
 #include <utility>
@@ -336,10 +337,13 @@ void Terminal::print_ascii(std::string_view run) {
             auto r = s.row(y_);
             Cell c = Cell::make(0, CellWidth::Narrow, pen_.index, link_);
             c.set_prot(pen_.prot);
-            for (std::size_t k = 0; k < chunk.size(); ++k) {
-                c.bits = (c.bits & ~Cell::kCpMask) | static_cast<unsigned char>(chunk[k]);
-                r[x0 + k] = c;
-            }
+            // The cell as one 64-bit value in a register: MSVC kept `c` on the stack and stalled on
+            // store forwarding for every character (a 32-bit store, then a 64-bit load).
+            static_assert(std::endian::native == std::endian::little, "Cell::bits is the low half");
+            const uint64_t base = std::bit_cast<uint64_t>(c);
+            Cell* out = r.data() + x0;
+            const auto* in = reinterpret_cast<const unsigned char*>(chunk.data());
+            for (std::size_t k = 0; k < chunk.size(); ++k) out[k] = std::bit_cast<Cell>(base | in[k]);
             if (link_ != 0) s.set_flag(y_, kRowHasLink, true);
             s.mark_dirty(y_);
         }

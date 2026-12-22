@@ -33,38 +33,67 @@ void append_cells_utf8(std::string& out, std::span<const vt::Cell> cells, const 
         }
         cells = cells.first(end);
     }
-    // Room for every cell as a 4-byte scalar; clusters may need more and grow it below.
+    // Room for every cell as a 4-byte scalar; clusters may need more and grow it below. The
+    // output position and end live in locals: a char store may alias the string's own fields, so
+    // through `out` the compiler reloaded them for every character.
     out.resize(start + cells.size() * 4);
+    char* o = out.data();
+    std::size_t cap = out.size();
     std::size_t n = start;
-    auto put = [&](char32_t cp) {
+    const auto grow = [&](std::size_t need) {
+        if (n + need <= cap) return;
+        out.resize(std::max(cap * 2 + 16, n + need));
+        o = out.data();
+        cap = out.size();
+    };
+    const auto put = [&](char32_t cp) {
         const auto c = static_cast<uint32_t>(cp);
-        if (n + 4 > out.size()) out.resize(out.size() * 2 + 16);
-        char* o = out.data() + n;
+        grow(4);
         if (c < 0x80) {
-            o[0] = static_cast<char>(c);
+            o[n] = static_cast<char>(c);
             n += 1;
         } else if (c < 0x800) {
-            o[0] = static_cast<char>(0xC0 | (c >> 6));
-            o[1] = static_cast<char>(0x80 | (c & 0x3F));
+            o[n] = static_cast<char>(0xC0 | (c >> 6));
+            o[n + 1] = static_cast<char>(0x80 | (c & 0x3F));
             n += 2;
         } else if (c < 0x10000) {
-            o[0] = static_cast<char>(0xE0 | (c >> 12));
-            o[1] = static_cast<char>(0x80 | ((c >> 6) & 0x3F));
-            o[2] = static_cast<char>(0x80 | (c & 0x3F));
+            o[n] = static_cast<char>(0xE0 | (c >> 12));
+            o[n + 1] = static_cast<char>(0x80 | ((c >> 6) & 0x3F));
+            o[n + 2] = static_cast<char>(0x80 | (c & 0x3F));
             n += 3;
         } else {
-            o[0] = static_cast<char>(0xF0 | (c >> 18));
-            o[1] = static_cast<char>(0x80 | ((c >> 12) & 0x3F));
-            o[2] = static_cast<char>(0x80 | ((c >> 6) & 0x3F));
-            o[3] = static_cast<char>(0x80 | (c & 0x3F));
+            o[n] = static_cast<char>(0xF0 | (c >> 18));
+            o[n + 1] = static_cast<char>(0x80 | ((c >> 12) & 0x3F));
+            o[n + 2] = static_cast<char>(0x80 | ((c >> 6) & 0x3F));
+            o[n + 3] = static_cast<char>(0x80 | (c & 0x3F));
             n += 4;
         }
     };
-    for (const vt::Cell& c : cells) {
+    // A narrow, plain ASCII cell: code point 0x20-0x7F, width Narrow (0), no cluster bit.
+    constexpr uint32_t kPlainMask = vt::Cell::kCpMask | vt::Cell::kClusterBit | (3u << vt::Cell::kWidthShift);
+    const vt::Cell* p = cells.data();
+    const vt::Cell* const e = p + cells.size();
+    while (p != e) {
+        // Plain ASCII runs: one char per cell (a cluster may have eaten room only before this).
+        // Plain locals here: the lambdas capture `n` and `o`, which keeps those in memory.
+        if (cap - n >= static_cast<std::size_t>(e - p)) {
+            char* d = o + n;
+            const vt::Cell* q = p;
+            while (q != e) {
+                const uint32_t v = q->bits & kPlainMask;
+                if (v - 0x20u >= 0x60u) break;
+                *d++ = static_cast<char>(v);
+                ++q;
+            }
+            n = static_cast<std::size_t>(d - o);
+            p = q;
+            if (p == e) break;
+        }
+        const vt::Cell& c = *p++;
         const char32_t cp = c.cp();
         if (cp >= 0x20 && cp < 0x80 && !c.cluster() && c.width() == vt::CellWidth::Narrow) {
-            if (n >= out.size()) out.resize(out.size() * 2 + 16);  // only after long clusters
-            out[n++] = static_cast<char>(cp);
+            grow(1);  // only after long clusters
+            o[n++] = static_cast<char>(cp);
             continue;
         }
         const vt::CellWidth w = c.width();
@@ -76,7 +105,7 @@ void append_cells_utf8(std::string& out, std::span<const vt::Cell> cells, const 
         }
     }
     if (trim) {
-        while (n > start && out[n - 1] == ' ') --n;
+        while (n > start && o[n - 1] == ' ') --n;
     }
     out.resize(n);
 }

@@ -1,0 +1,59 @@
+keepterm: report the client of the self-launched mode to the session host.
+
+Entrypoints::StartConsoleForCmdLine creates the client and closes its handle. The two calls
+hand the handle (or the CreateProcessW error) to keepterm's session host and keep the
+command line exactly as the host built it (src/ext/win/openconsole/client_report.cpp).
+Applied to the vendored tree; kept here to re-apply on an upstream update.
+
+--- a/src/server/Entrypoints.cpp
++++ b/src/server/Entrypoints.cpp
+@@ -9,6 +9,10 @@
+ 
+ #include "winbasep.h"
+ 
++// keepterm: src/ext/win/openconsole/client_report.cpp
++extern "C" const wchar_t* kt_conhost_prepare_client();
++extern "C" void kt_conhost_client_started(HANDLE process, DWORD pid, DWORD error);
++
+ [[nodiscard]] HRESULT Entrypoints::StartConsoleForServerHandle(const HANDLE ServerHandle,
+                                                                const ConsoleArguments* const args)
+ {
+@@ -154,19 +158,27 @@
+         }
+ 
+         // Expand any environment variables present in the command line string.
+-        auto cmdLine = wil::ExpandEnvironmentStringsW<std::wstring>(pwszCmdLine);
++        // keepterm: a command line from keepterm's session host is taken exactly as the host
++        // built it (kt_conhost_* in src/ext/win/openconsole/client_report.cpp).
++        const auto ktCmdLine = kt_conhost_prepare_client();
++        auto cmdLine = ktCmdLine ? std::wstring{ ktCmdLine } : wil::ExpandEnvironmentStringsW<std::wstring>(pwszCmdLine);
+         // Call create process
+         wil::unique_process_information ProcessInformation;
+-        RETURN_IF_WIN32_BOOL_FALSE(CreateProcessW(NULL,
+-                                                  cmdLine.data(),
+-                                                  NULL,
+-                                                  NULL,
+-                                                  TRUE,
+-                                                  EXTENDED_STARTUPINFO_PRESENT,
+-                                                  NULL,
+-                                                  NULL,
+-                                                  &StartupInformation.StartupInfo,
+-                                                  ProcessInformation.addressof()));
++        const auto ktCreated = CreateProcessW(NULL,
++                                              cmdLine.data(),
++                                              NULL,
++                                              NULL,
++                                              TRUE,
++                                              EXTENDED_STARTUPINFO_PRESENT,
++                                              NULL,
++                                              NULL,
++                                              &StartupInformation.StartupInfo,
++                                              ProcessInformation.addressof());
++        // keepterm: hand the client's process handle (or the error) to the session host.
++        const auto ktError = ktCreated ? 0 : GetLastError();
++        kt_conhost_client_started(ktCreated ? ProcessInformation.hProcess : nullptr, ktCreated ? ProcessInformation.dwProcessId : 0, ktError);
++        SetLastError(ktError);
++        RETURN_IF_WIN32_BOOL_FALSE(ktCreated);
+     }
+ 
+     // Exit the thread so the CRT won't clean us up and kill. The IO thread owns the lifetime now.

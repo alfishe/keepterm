@@ -28,7 +28,8 @@ struct PaneSettings {
     uint32_t scrollback_bytes = 8u << 20;  // terminal.scrollback_max_bytes
     bool history = true;                   // session.history
     uint32_t history_ring = 0;             // session.history_size (journal ring bytes); 0 = default
-    std::string pty;                       // terminal.pty: "", "conpty", "agent" ("auto" -> "")
+    std::string pty;                       // terminal.pty: "", "conpty", "agent", "openconsole" ("auto" -> "")
+    bool openconsole = true;               // extended.openconsole
     bool shell_integration = true;         // terminal.shell_integration
 };
 

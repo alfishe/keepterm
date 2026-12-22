@@ -11,3 +11,8 @@
 *.ttf binary
 *.otf binary
 *.bin binary
+# Vendored as released: upstream bytes and line endings (third_party/MANIFEST.toml tree hashes).
+third_party/openconsole/** -text
+third_party/wil/** -text
+third_party/gsl/** -text
+third_party/fmt/** -text

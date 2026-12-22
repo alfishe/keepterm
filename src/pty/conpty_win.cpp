@@ -1,10 +1,18 @@
-// ConPty backend: Windows 10 1809 / Server 2019 and later.
+// ConPty backend: Windows 10 1809 / Server 2019 and later; and the OpenConsole backend
+// (an extended feature): keepterm-conhost.exe, the vendored OpenConsole, on Windows 8 and later.
 //
 // The pseudo console functions are resolved at run time (nothing newer than
 // 14393 is imported). The host ends of the two pipes are overlapped, so read() waits on the
 // output, the wake event, the pending write and the child's process handle at once. The
 // child exit is noticed on the process handle; output is drained until it is quiet for 100 ms
 // (at most 2 s), then a closer thread calls ClosePseudoConsole and the read sees EOF.
+//
+// OpenConsole runs in its self-launched mode: keepterm-conhost.exe --headless creates its own
+// console and starts the child in it, with VT on its standard handles and resize packets on a
+// signal pipe, the way conpty.dll drives it. It hands the child's process handle back through a
+// report pipe (src/ext/win/openconsole/client_report.cpp). Everything else is the ConPTY code:
+// the same pipes, reads, writes, foreground and close sequence; closing the signal pipe is what
+// ClosePseudoConsole does.
 
 #include <algorithm>
 #include <atomic>
@@ -122,11 +130,21 @@ std::mutex& attach_mutex() {
     return m;
 }
 
+// The OpenConsole side of a ConPty: the signal pipe and the console host process.
+struct OpenConsoleParts {
+    Handle signal;   // write end of the signal pipe (resize packets; closing it ends the console)
+    Handle conhost;  // keepterm-conhost.exe
+};
+
+constexpr unsigned short kSignalResize = 8;  // PTY_SIGNAL_RESIZE_WINDOW
+
 class ConPty final : public IPty {
 public:
-    ConPty(const ConPtyApi* a, Hpcon hpc, Handle in_w, Handle out_r, Handle proc, Job job, ContainmentInfo info)
+    ConPty(const ConPtyApi* a, Hpcon hpc, Handle in_w, Handle out_r, Handle proc, Job job, ContainmentInfo info,
+           std::optional<OpenConsoleParts> oc = std::nullopt)
         : api_(a),
           hpc_(hpc),
+          oc_(oc.has_value()),
           in_w_(std::move(in_w)),
           out_r_(std::move(out_r)),
           proc_(std::move(proc)),
@@ -135,6 +153,10 @@ public:
           wake_(::CreateEventW(nullptr, FALSE, FALSE, nullptr)),
           read_ev_(::CreateEventW(nullptr, TRUE, FALSE, nullptr)),
           closer_done_(::CreateEventW(nullptr, TRUE, FALSE, nullptr)) {
+        if (oc) {
+            signal_ = std::move(oc->signal);
+            conhost_ = std::move(oc->conhost);
+        }
         rov_.hEvent = read_ev_.get();
         writer_.attach(in_w_.get());
         rbuf_.resize(64 * 1024);
@@ -235,8 +257,8 @@ public:
         if (closing_ || closer_started_) return make_error(Errc::lost, "pty closed");
         std::lock_guard l(size_mutex_);
         const COORD c = to_coord(s);
-        const HRESULT hr = api_->resize(hpc_, c);
-        if (FAILED(hr)) return make_error(Errc::os_error, "ResizePseudoConsole", hr);
+        const HRESULT hr = console_resize(c);
+        if (FAILED(hr)) return make_error(Errc::os_error, oc_ ? "OpenConsole resize" : "ResizePseudoConsole", hr);
         if (!connected_) early_size_ = c;
         return {};
     }
@@ -292,7 +314,7 @@ public:
     }
 
     NativeWaitable exit_waitable() const override { return proc_.get(); }
-    BackendKind kind() const override { return BackendKind::ConPty; }
+    BackendKind kind() const override { return oc_ ? BackendKind::OpenConsole : BackendKind::ConPty; }
     BackendCaps caps() const override { return expected_caps(BackendKind::ConPty); }
     const ContainmentInfo& containment() const override { return info_; }
 
@@ -372,7 +394,7 @@ private:
         const std::string s = tail_ + std::string(chunk);
         const bool title = s.find("\x1b]0;") != std::string::npos || s.find("\x1b]2;") != std::string::npos;
         std::lock_guard l(size_mutex_);
-        if (early_size_ && !closer_started_ && (!early_resent_ || title)) (void)api_->resize(hpc_, *early_size_);
+        if (early_size_ && !closer_started_ && (!early_resent_ || title)) (void)console_resize(*early_size_);
         early_resent_ = true;
         if (title) {
             connected_ = true;
@@ -409,6 +431,16 @@ private:
         }
     }
 
+    // Under size_mutex_ (or before any other thread sees the object).
+    HRESULT console_resize(COORD c) {
+        if (!oc_) return api_->resize(hpc_, c);
+        if (!signal_) return HRESULT_FROM_WIN32(ERROR_BROKEN_PIPE);
+        const unsigned short packet[3] = {kSignalResize, static_cast<unsigned short>(c.X), static_cast<unsigned short>(c.Y)};
+        DWORD n = 0;
+        if (!::WriteFile(signal_.get(), packet, sizeof packet, &n, nullptr)) return HRESULT_FROM_WIN32(::GetLastError());
+        return S_OK;
+    }
+
     void start_closer() {
         std::lock_guard l(closer_mutex_);
         if (closer_started_) return;
@@ -416,6 +448,27 @@ private:
         HANDLE done = nullptr;
         ::DuplicateHandle(::GetCurrentProcess(), closer_done_.get(), ::GetCurrentProcess(), &done, 0, FALSE,
                           DUPLICATE_SAME_ACCESS);
+        if (oc_) {
+            // What ClosePseudoConsole does: close the signal pipe (the console sends
+            // CTRL_CLOSE_EVENT to its clients and exits), then wait for the console host.
+            {
+                std::lock_guard sl(size_mutex_);
+                signal_.reset();
+            }
+            HANDLE ch = nullptr;
+            ::DuplicateHandle(::GetCurrentProcess(), conhost_.get(), ::GetCurrentProcess(), &ch, SYNCHRONIZE, FALSE, 0);
+            std::thread([ch, done] {
+                if (ch) {
+                    ::WaitForSingleObject(ch, INFINITE);
+                    ::CloseHandle(ch);
+                }
+                if (done) {
+                    ::SetEvent(done);
+                    ::CloseHandle(done);
+                }
+            }).detach();
+            return;
+        }
         // Detached: if ClosePseudoConsole never returns, the object can still go away.
         std::thread([fn = api_->close, hpc = hpc_, done] {
             fn(hpc);
@@ -456,6 +509,8 @@ private:
 
     const ConPtyApi* api_;
     Hpcon hpc_;
+    bool oc_;                   // OpenConsole: signal_ and conhost_ instead of api_ and hpc_
+    Handle signal_, conhost_;   // signal_ under size_mutex_
     Handle in_w_, out_r_, proc_;
     Job job_;
     ContainmentInfo info_;
@@ -480,9 +535,176 @@ private:
     std::mutex io_mutex_, close_mutex_, closer_mutex_;
 };
 
+// The record client_report.cpp writes to the report pipe.
+struct ClientReport {
+    uint32_t magic;
+    uint32_t error;
+    uint32_t pid;
+    uint32_t pad;
+    uint64_t handle;
+};
+constexpr uint32_t kReportMagic = 0x5243544B;  // 'KTCR'
+
+// Waits up to `ms` for the report while watching the console host. An error says why not.
+Result<ClientReport> read_client_report(HANDLE pipe, HANDLE conhost, DWORD ms) {
+    ClientReport r{};
+    std::size_t got = 0;
+    const ULONGLONG deadline = ::GetTickCount64() + ms;
+    while (got < sizeof r) {
+        DWORD avail = 0;
+        if (!::PeekNamedPipe(pipe, nullptr, 0, nullptr, &avail, nullptr)) {
+            return make_error(Errc::lost, "keepterm-conhost exited before it started the program");
+        }
+        if (avail > 0) {
+            DWORD n = 0;
+            if (!::ReadFile(pipe, reinterpret_cast<char*>(&r) + got, static_cast<DWORD>(sizeof r - got), &n, nullptr)) {
+                return win_error("read the console host's report");
+            }
+            got += n;
+            continue;
+        }
+        if (::GetTickCount64() >= deadline) return make_error(Errc::timeout, "keepterm-conhost did not report the program");
+        if (::WaitForSingleObject(conhost, 5) == WAIT_OBJECT_0) {
+            // The report may still be in the pipe; the next PeekNamedPipe reads it or fails.
+            DWORD n = 0;
+            if (!::PeekNamedPipe(pipe, nullptr, 0, nullptr, &n, nullptr) || n == 0) {
+                DWORD code = 0;
+                ::GetExitCodeProcess(conhost, &code);
+                return make_error(Errc::lost, "keepterm-conhost exited before it started the program (exit code " +
+                                                  std::to_string(code) + ")");
+            }
+        }
+    }
+    if (r.magic != kReportMagic) return make_error(Errc::corrupt, "bad report from keepterm-conhost");
+    return r;
+}
+
 }  // namespace
 
 bool conpty_available() { return api() != nullptr; }
+
+std::optional<std::wstring> openconsole_path() {
+    wchar_t buf[MAX_PATH * 2];
+    // Tests point at the build's copy; the variable never reaches a child (build_environment).
+    DWORD n = ::GetEnvironmentVariableW(L"KEEPTERM_CONHOST", buf, static_cast<DWORD>(std::size(buf)));
+    if (n > 0 && n < std::size(buf)) {
+        if (::GetFileAttributesW(buf) != INVALID_FILE_ATTRIBUTES) return std::wstring(buf, n);
+        return std::nullopt;
+    }
+    n = ::GetModuleFileNameW(nullptr, buf, static_cast<DWORD>(std::size(buf)));
+    if (n == 0 || n >= std::size(buf)) return std::nullopt;
+    std::wstring path(buf, n);
+    const auto slash = path.find_last_of(L"\\/");
+    path = (slash == std::wstring::npos ? std::wstring() : path.substr(0, slash + 1)) + L"keepterm-conhost.exe";
+    if (::GetFileAttributesW(path.c_str()) == INVALID_FILE_ATTRIBUTES) return std::nullopt;
+    return path;
+}
+
+Result<std::unique_ptr<IPty>> spawn_openconsole(const SpawnSpec& spec, const std::wstring& conhost_exe) {
+    if (spec.argv.empty()) return make_error(Errc::invalid_argument, "empty argv");
+    clear_ctrl_c_ignore();
+
+    auto job = create_job(spec.containment.session_id);
+    const std::wstring base = L"\\\\.\\pipe\\keepterm-" + widen(sid_hash()) + L"-ocon-" +
+                              widen(name_part(spec.containment.session_id)) + L"-" + widen(random_hex(16));
+    auto in_w = create_pipe_server(base + L"-in", PIPE_ACCESS_OUTBOUND);
+    if (!in_w) return Unexpected(in_w.error());
+    auto out_r = create_pipe_server(base + L"-out", PIPE_ACCESS_INBOUND);
+    if (!out_r) return Unexpected(out_r.error());
+    // The console host's ends: synchronous and inheritable (its standard handles).
+    SECURITY_ATTRIBUTES inherit{sizeof(SECURITY_ATTRIBUTES), nullptr, TRUE};
+    Handle in_r(::CreateFileW((base + L"-in").c_str(), GENERIC_READ, 0, &inherit, OPEN_EXISTING, 0, nullptr));
+    if (!in_r) return win_error("open OpenConsole input pipe");
+    Handle out_w(::CreateFileW((base + L"-out").c_str(), GENERIC_WRITE, 0, &inherit, OPEN_EXISTING, 0, nullptr));
+    if (!out_w) return win_error("open OpenConsole output pipe");
+    HANDLE h1 = nullptr, h2 = nullptr;
+    if (!::CreatePipe(&h1, &h2, &inherit, 0)) return win_error("CreatePipe (signal)");
+    Handle sig_r(h1), sig_w(h2);
+    if (!::CreatePipe(&h1, &h2, &inherit, 0)) return win_error("CreatePipe (report)");
+    Handle rep_r(h1), rep_w(h2);
+    ::SetHandleInformation(sig_w.get(), HANDLE_FLAG_INHERIT, 0);
+    ::SetHandleInformation(rep_r.get(), HANDLE_FLAG_INHERIT, 0);
+    HANDLE self = nullptr;
+    if (!::DuplicateHandle(::GetCurrentProcess(), ::GetCurrentProcess(), ::GetCurrentProcess(), &self,
+                           PROCESS_DUP_HANDLE, TRUE, 0)) {
+        return win_error("DuplicateHandle (self)");
+    }
+    Handle self_h(self);
+
+    const COORD size = to_coord(spec.size);
+    auto hex = [](HANDLE h) {
+        wchar_t b[32];
+        std::swprintf(b, std::size(b), L"%llx", static_cast<unsigned long long>(reinterpret_cast<uintptr_t>(h)));
+        return std::wstring(b);
+    };
+    const std::wstring child_cmd = build_command_line(spec.argv);
+    std::wstring cmd = L"\"" + conhost_exe + L"\" --headless --width " + std::to_wstring(size.X) + L" --height " +
+                       std::to_wstring(size.Y) + L" --signal 0x" + hex(sig_r.get()) +
+                       (spec.inherit_cursor ? L" --inheritcursor" : L"") + L" -- keepterm-client";
+    std::vector<EnvEdit> edits = spec.env_edits;
+    edits.push_back({"KEEPTERM_CONHOST_REPORT", narrow(hex(rep_w.get()) + L" " + hex(self_h.get()))});
+    edits.push_back({"KEEPTERM_CONHOST_CMDLINE", narrow(child_cmd)});
+    std::wstring env = build_environment(edits, true);
+    const std::wstring cwd = widen(spec.cwd);
+
+    // Only these handles reach the console host.
+    HANDLE inherited[5] = {in_r.get(), out_w.get(), sig_r.get(), rep_w.get(), self_h.get()};
+    SIZE_T attr_size = 0;
+    ::InitializeProcThreadAttributeList(nullptr, 1, 0, &attr_size);
+    std::vector<std::byte> attr_buf(attr_size);
+    auto* attrs = reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(attr_buf.data());
+    if (!::InitializeProcThreadAttributeList(attrs, 1, 0, &attr_size) ||
+        !::UpdateProcThreadAttribute(attrs, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, inherited, sizeof inherited, nullptr,
+                                     nullptr)) {
+        return win_error("UpdateProcThreadAttribute");
+    }
+    STARTUPINFOEXW si{};
+    si.StartupInfo.cb = sizeof si;
+    si.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
+    si.StartupInfo.hStdInput = in_r.get();
+    si.StartupInfo.hStdOutput = out_w.get();
+    si.StartupInfo.hStdError = out_w.get();
+    si.lpAttributeList = attrs;
+    PROCESS_INFORMATION pi{};
+    const BOOL ok = ::CreateProcessW(conhost_exe.c_str(), cmd.data(), nullptr, nullptr, TRUE,
+                                     EXTENDED_STARTUPINFO_PRESENT | CREATE_UNICODE_ENVIRONMENT | CREATE_SUSPENDED |
+                                         DETACHED_PROCESS,
+                                     env.data(), cwd.empty() ? nullptr : cwd.c_str(), &si.StartupInfo, &pi);
+    const DWORD err = ::GetLastError();
+    ::DeleteProcThreadAttributeList(attrs);
+    if (!ok) return win_error("start keepterm-conhost: CreateProcessW", err);
+    Handle conhost(pi.hProcess), thread(pi.hThread);
+    // The console host's copies are its own now; ours would keep the pipes open.
+    in_r.reset();
+    out_w.reset();
+    sig_r.reset();
+    rep_w.reset();
+
+    ContainmentInfo info;
+    info.console_host = pi.dwProcessId;
+    Job j;
+    if (job && ::AssignProcessToJobObject(job->handle.get(), conhost.get())) {  // the child inherits the job
+        info.kind = ContainmentKind::Job;
+        info.accuracy = Accuracy::Exact;
+        info.handle = job->name;
+        j = std::move(*job);
+    }
+    ::ResumeThread(thread.get());
+
+    auto rep = read_client_report(rep_r.get(), conhost.get(), 10'000);
+    if (!rep || rep->error != 0 || rep->handle == 0) {
+        ::TerminateProcess(conhost.get(), 1);
+        if (!rep) return Unexpected(rep.error());
+        return win_error("CreateProcessW", rep->error ? rep->error : ERROR_INVALID_HANDLE);
+    }
+    Handle proc(reinterpret_cast<HANDLE>(static_cast<uintptr_t>(rep->handle)));
+    info.root_pid = rep->pid;
+    info.root_start_time = creation_time(proc.get());
+
+    return std::unique_ptr<IPty>(new ConPty(nullptr, nullptr, std::move(*in_w), std::move(*out_r), std::move(proc),
+                                            std::move(j), std::move(info),
+                                            OpenConsoleParts{std::move(sig_w), std::move(conhost)}));
+}
 
 Result<std::unique_ptr<IPty>> spawn_conpty(const SpawnSpec& spec) {
     const ConPtyApi* a = api();

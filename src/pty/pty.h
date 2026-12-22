@@ -1,7 +1,8 @@
 // PTY backends.
 //
-// Status: PosixPty, ConPty (Windows 1809+) and the console agent (Windows 1607+, or forced with
-// BackendChoice::Agent) are implemented; OpenConsole is not. Strings are UTF-8 in std::string.
+// Status: PosixPty, ConPty (Windows 1809+), the console agent (Windows 1607+, or forced with
+// BackendChoice::Agent) and OpenConsole (an extended feature: keepterm-conhost.exe, Windows 8+,
+// the default where it is present) are implemented. Strings are UTF-8 in std::string.
 #pragma once
 
 #include <chrono>
@@ -23,11 +24,11 @@ using Pid = uint32_t;
 using kt::resources::Accuracy;
 using kt::resources::ContainmentKind;
 
-enum class BackendKind : uint8_t { Posix, ConPty, ConsoleAgent, OpenConsole };  // OpenConsole: extended, opt-in
+enum class BackendKind : uint8_t { Posix, ConPty, ConsoleAgent, OpenConsole };  // OpenConsole: an extended feature
 enum class BackendChoice : uint8_t { Auto, Posix, ConPty, Agent, OpenConsole };
 
 struct ExtendedOptions {
-    bool openconsole = false;  // extended.openconsole
+    bool openconsole = true;  // extended.openconsole (on by default)
 };
 
 struct GridSize {
@@ -128,6 +129,9 @@ Result<std::unique_ptr<IPty>> spawn(const SpawnSpec&, BackendChoice = BackendCho
                                     const ExtendedOptions& = {});
 
 #ifdef _WIN32
+// Why OpenConsole was turned off in this process (empty while it was not): shown by the host.
+std::string openconsole_failure();
+
 // Entry point of the console agent role, `keepterm --console-agent <pipe> <nonce>`.
 // Started only by AgentPty; returns the child's exit code, or 2-4 for a failed start.
 int run_console_agent(std::u16string_view pipe_name, std::u16string_view nonce);

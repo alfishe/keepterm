@@ -182,8 +182,8 @@ KT_KEY(console_agent_use_console_palette, "console_agent.use_console_palette", B
        "advanced", true, "Forward palette changes made through the console API.")
 
 // ---------------------------------------------------------------- [extended] (Windows)
-KT_KEY(extended_openconsole, "extended.openconsole", Bool, false, NoRange, NewPanes, "extended", false,
-       "headless OpenConsole as the PTY backend where ConPTY is missing (undocumented interfaces).")
+KT_KEY(extended_openconsole, "extended.openconsole", Bool, true, NoRange, NewPanes, "extended", false,
+       "keepterm's own console host (OpenConsole) as the Windows PTY backend; much faster than ConPTY (undocumented interfaces).")
 KT_KEY(extended_process_cwd, "extended.process_cwd", Bool, false, NoRange, Live, "extended", false,
        "read the shell's working folder from its process environment block.")
 KT_KEY(extended_nt_process_info, "extended.nt_process_info", Bool, false, NoRange, Live, "extended",

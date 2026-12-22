@@ -320,7 +320,7 @@ std::vector<PaneDef> build() {
                  {
                      {"Windows",
                       {
-                          {"extended.openconsole", "Use OpenConsole", "A newer console host shipped with keepterm."},
+                          {"extended.openconsole", "Use OpenConsole", "keepterm's own console host: much faster output."},
                           {"extended.process_cwd", "Read the working directory of processes", ""},
                           {"extended.nt_process_info", "Detailed process information", ""},
                           {"console_agent.cls_clears_scrollback", "cls clears the scrollback", ""},

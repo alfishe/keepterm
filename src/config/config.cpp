@@ -680,7 +680,7 @@ public:
 #ifndef _WIN32
         for (const KeyId k : {KeyId::extended_openconsole, KeyId::extended_process_cwd, KeyId::extended_nt_process_info}) {
             const auto i = static_cast<std::size_t>(k);
-            if (!std::get<bool>(d_.values[i])) continue;
+            if (std::get<bool>(d_.values[i]) == std::get<bool>(spec(k).default_value)) continue;  // not set
             const Origin& o = d_.origins[i];
             Diagnostic dg;
             dg.level = Level::Info;

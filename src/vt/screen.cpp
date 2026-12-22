@@ -89,9 +89,17 @@ void Screen::scroll_up(uint16_t top, uint16_t bottom, uint16_t left, uint16_t ri
     n = std::min(n, height);
     if (n == 0) return;
     if (left == 0 && right == cols_ - 1u) {
-        std::rotate(map_.begin() + top, map_.begin() + top + n, map_.begin() + bottom + 1);
+        if (n == 1) {
+            // The common case (a line feed at the bottom): one move, not std::rotate's three reversals.
+            const uint16_t first = map_[top];
+            std::memmove(map_.data() + top, map_.data() + top + 1, static_cast<std::size_t>(bottom - top) * sizeof(uint16_t));
+            map_[bottom] = first;
+        } else {
+            std::rotate(map_.begin() + top, map_.begin() + top + n, map_.begin() + bottom + 1);
+        }
         for (uint16_t y = static_cast<uint16_t>(bottom + 1u - n); y <= bottom; ++y) clear_row(y, blank);
-        for (uint16_t y = top; y <= bottom; ++y) mark_dirty(y);
+        std::fill(dirty_.begin() + top, dirty_.begin() + bottom + 1, uint8_t{1});
+        any_dirty_ = true;
         return;
     }
     const auto x1 = static_cast<uint16_t>(right + 1u);

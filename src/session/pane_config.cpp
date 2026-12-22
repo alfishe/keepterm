@@ -18,11 +18,8 @@ PaneSettings pane_settings(const config::Config& c) {
     s.history = c.session_history();
     s.history_ring = static_cast<uint32_t>(std::clamp<int64_t>(c.session_history_size(), 0, int64_t{1} << 30));
     const std::string& p = c.terminal_pty();
-    if (p == "conpty" || p == "agent") {
-        s.pty = p;
-    } else if (p == "openconsole") {
-        log::warn("config", "terminal.pty = openconsole is not available in this build; using auto");
-    }
+    s.openconsole = c.extended_openconsole();
+    if (p == "conpty" || p == "agent" || (p == "openconsole" && s.openconsole)) s.pty = p;  // else auto (config warns)
     s.shell_integration = c.terminal_shell_integration();
     return s;
 }

@@ -7,6 +7,16 @@ start a new empty `[Unreleased]`, and push the tag `vX.Y.Z`.
 
 ## [Unreleased]
 
+- **Output on Windows is about 40 times faster.** keepterm now ships its own console host, `keepterm-conhost.exe`,
+  built from the open-source OpenConsole (Windows Terminal, MIT), and uses it for every pane on Windows 8 and later,
+  Server 2016 included. A program that prints a lot (a build log, `cat` of a big file) reached about 2 MiB/s through
+  the Windows console host and now reaches about 100 MiB/s. On Server 2016 it also brings true color and mouse input
+  in console programs. `extended.openconsole = false` turns it off; if it cannot start, the pane uses the Windows
+  console host as before.
+
+- **Faster terminal parsing everywhere.** Plain text is parsed and stored in history in fewer instructions per
+  character; with the history store on, output loses no measurable speed on Windows and Linux.
+
 - **After a reboot only the agents you need start at once.** An agent resumes at once if a window shows its pane
   or it was active in the last 10 minutes; the others come back asleep and the first key in the pane starts them.
   Dozens of agents no longer start together after a restart. `agents.restore_awake_within` sets the time (`0s`

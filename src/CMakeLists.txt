@@ -130,6 +130,12 @@ kt_set_warnings(keepterm-mcp)
 kt_win_resources(keepterm-mcp "keepterm MCP bridge")
 add_dependencies(keepterm keepterm-mcp)
 
+# keepterm-conhost: the headless console host of the OpenConsole backend (the vendored OpenConsole);
+# next to keepterm on Windows.
+if(WIN32 AND MSVC AND KT_EXT_WIN)
+    add_subdirectory(ext/win/openconsole)
+endif()
+
 # Modules that keep their own build file (added as they land).
 foreach(kt_mod text render platform_gui view resources config)
     include(${CMAKE_CURRENT_SOURCE_DIR}/${kt_mod}/module.cmake OPTIONAL)

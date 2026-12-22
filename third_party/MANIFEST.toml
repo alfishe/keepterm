@@ -219,3 +219,60 @@ linked = true
 # Not vendored, ours: src/theme/builtin/ Keepterm Dark/Light and Campbell (the colors of
 # Windows Terminal's Campbell scheme, microsoft/terminal, MIT).
 notes = "Embedded in the binary by src/theme/module.cmake (target kt_theme)."
+
+[openconsole]
+version = "1.25.3521.0"
+license = "MIT"
+license_file = "openconsole/LICENSE"
+url = "https://github.com/microsoft/terminal/archive/refs/tags/v1.25.3521.0.tar.gz"
+sha256 = "15b4105e5ea2fc3db886a198fae683332b0dc2cf2d7b7a03d76fe8bf331c341b"
+path = "openconsole"
+tree_sha256 = "6e37831ad01d14e81dc4cf825065033fc81e31f6c874dfe14dbc488ea01dd2f8"
+linked = true
+# Kept: the sources and headers OpenConsole.exe (src/host/exe/Host.EXE.vcxproj and the
+# projects it references, plus src/audio/midi) compiles, as listed by the compiler's dependency
+# output; src/features.xml with tools/Generate-FeatureStagingHeader.ps1 and its schema (feature flags),
+# the handoff IDL files, the atlas shaders, LICENSE and NOTICE.md. Upstream line endings (CRLF).
+# Patched: src/server/Entrypoints.cpp, patches/0001-client-report.patch (the self-launched client's
+# handle goes to the session host).
+# Not used: Windows Terminal itself, conpty.dll (winconpty), tests, ICU (the code's regex search
+# and URL detection call Windows' icu.dll, from 1903 only; src/ext/win/openconsole/icu_stub.cpp
+# answers U_UNSUPPORTED_ERROR).
+notes = "Built by src/ext/win/openconsole/CMakeLists.txt (keepterm-conhost.exe, extended feature X1). Windows only."
+
+[wil]
+version = "1.0.250325.1"
+license = "MIT"
+license_file = "wil/LICENSE"
+url = "https://github.com/microsoft/wil/archive/refs/tags/v1.0.250325.1.tar.gz"
+sha256 = "c9e667d5f86ded43d17b5669d243e95ca7b437e3a167c170805ffd4aa8a9a786"
+path = "wil"
+tree_sha256 = "653c2b61a70cf7cb54de9411e39f975fe6e9e36776ce9454f0b35f1b12a49670"
+linked = true
+# Kept: include/ (header-only) and LICENSE. The version OpenConsole 1.25 pins (dep/nuget).
+notes = "Headers of keepterm-conhost (src/ext/win/openconsole). Windows only."
+
+[gsl]
+version = "4.2.2"
+license = "MIT"
+license_file = "gsl/LICENSE"
+url = "https://github.com/microsoft/GSL/archive/refs/tags/v4.2.2.tar.gz"
+sha256 = "59e2a0a0ea22e8bcf9db2dc4d4bd21212ac6595748295fc27a7e02cf75eac4b5"
+path = "gsl"
+tree_sha256 = "1b4d6af53715e702124c2d844022b069331d2e908cc656ff714f3b135c7d04f7"
+linked = true
+# Kept: include/ (header-only) and LICENSE. The version OpenConsole 1.25 pins (vcpkg.json).
+notes = "Headers of keepterm-conhost (src/ext/win/openconsole). Windows only."
+
+[fmt]
+version = "12.1.0"
+license = "MIT"
+license_file = "fmt/LICENSE"
+url = "https://github.com/fmtlib/fmt/archive/refs/tags/12.1.0.tar.gz"
+sha256 = "ea7de4299689e12b6dddd392f9896f08fb0777ac7168897a244a6d6085043fea"
+path = "fmt"
+tree_sha256 = "d625a259e29d4bca43b8df1cf49668629d1f3d236694a9d3096fa84fd2bd0819"
+linked = true
+# Kept: include/fmt/ and LICENSE; used header-only (FMT_HEADER_ONLY). The version OpenConsole
+# 1.25 pins (vcpkg.json).
+notes = "Headers of keepterm-conhost (src/ext/win/openconsole). Windows only."

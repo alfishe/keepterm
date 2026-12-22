@@ -103,6 +103,7 @@ struct Options {
     bool store = true;
     bool journal_fallback = false;
     pty::BackendChoice backend = pty::BackendChoice::Auto;
+    pty::ExtendedOptions ext;  // extended.* of the config (Windows)
     uint32_t scrollback = 10'000;
     uint32_t ring = journal::kDefaultRing;
     uint64_t checkpoint_bytes = 4u << 20;
@@ -677,7 +678,7 @@ Result<void> Host::setup() {
     record_.shell = spec.argv.empty() ? std::string() : spec.argv[0];
     std::string int_endpoint;
     if (o_.argv.empty() && o_.pane.shell_integration && os::getenv_utf8("KEEPTERM_SHELL_INTEGRATION") != "0") {
-        const pty::BackendKind kind = pty::resolve_backend(o_.backend);
+        const pty::BackendKind kind = pty::resolve_backend(o_.backend, o_.ext);
         if (!pty::expected_caps(kind).osc_passthrough) {
             // The console agent loses OSC sequences: the side channel carries them.
             int_endpoint = os::endpoint_name(paths_, o_.id, true);
@@ -700,7 +701,7 @@ Result<void> Host::setup() {
     spec.containment.kind = contain.kind;
     spec.containment.cgroup_procs_fd = contain.procs_fd;
     spec.containment.handle = contain.handle;
-    auto child = pty::spawn(spec, o_.backend);
+    auto child = pty::spawn(spec, o_.backend, o_.ext);
     resources::release_host_containment(contain);
     if (!child) return Unexpected(child.error());
     pty_ = std::move(*child);
@@ -2543,6 +2544,7 @@ int host_main(int argc, char** argv, int i) {
             else if (v == "posix") o.backend = pty::BackendChoice::Posix;
             else if (v == "conpty") o.backend = pty::BackendChoice::ConPty;
             else if (v == "agent") o.backend = pty::BackendChoice::Agent;
+            else if (v == "openconsole") o.backend = pty::BackendChoice::OpenConsole;
             else bad = "bad --pty";
             explicit_pty = true;
         } else if (a == "--scrollback") {
@@ -2579,8 +2581,11 @@ int host_main(int argc, char** argv, int i) {
     if (!explicit_ring && o.pane.history_ring) o.ring = std::max<uint32_t>(journal::kMinRing, o.pane.history_ring);
 #ifdef _WIN32
     if (!explicit_pty && !o.pane.pty.empty()) {
-        o.backend = o.pane.pty == "conpty" ? pty::BackendChoice::ConPty : pty::BackendChoice::Agent;
+        o.backend = o.pane.pty == "conpty"        ? pty::BackendChoice::ConPty
+                    : o.pane.pty == "openconsole" ? pty::BackendChoice::OpenConsole
+                                                  : pty::BackendChoice::Agent;
     }
+    o.ext.openconsole = o.pane.openconsole;
 #else
     (void)explicit_pty;
 #endif

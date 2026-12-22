@@ -3,6 +3,7 @@
 #include <zstd.h>
 
 #include <algorithm>
+#include <bit>
 #include <cstring>
 #include <utility>
 #include <vector>
@@ -296,7 +297,12 @@ void Scrollback::push(std::span<const Cell> cells, uint16_t flags) {
     }
     // Trim trailing blanks in the default style.
     std::size_t n = cells.size();
-    while (n > 0 && cells[n - 1].is_blank() && cells[n - 1].style == 0 && cells[n - 1].link == 0) --n;
+    while (n > 0) {
+        const Cell& c = cells[n - 1];
+        // A cleared cell is all zeros (Cell::blank(0)): one compare; anything else the full test.
+        if (std::bit_cast<uint64_t>(c) == 0 || (c.is_blank() && c.style == 0 && c.link == 0)) --n;
+        else break;
+    }
 
     if (count_ == ring_.size()) {
         // Full ring: double it (O(1) amortized) up to max_slots(), else the oldest row goes and
