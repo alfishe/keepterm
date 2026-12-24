@@ -12,6 +12,7 @@
 // request gets a JSON-RPC error (-32603) with its id and the bridge keeps running; notifications
 // stay silent. EOF on stdin ends the bridge with 0.
 
+#include <chrono>
 #include <cstdio>
 #include <cstring>
 #include <iostream>
@@ -50,6 +51,8 @@ void put_frame(std::vector<std::byte>& out, std::uint16_t type, const std::strin
 // One frame; nullopt on a transport error or a bad length.
 std::optional<std::pair<std::uint16_t, std::string>> get_frame(session::ipc::Stream& s, std::vector<std::byte>& pending, int timeout_ms) {
     std::byte buf[16384];
+    // One bound for the whole frame, however many reads it takes.
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeout_ms < 0 ? 0 : timeout_ms);
     for (;;) {
         if (pending.size() >= 6) {
             std::uint32_t len = 0;
@@ -62,7 +65,13 @@ std::optional<std::pair<std::uint16_t, std::string>> get_frame(session::ipc::Str
                 return std::pair{type, std::move(payload)};
             }
         }
-        auto n = s.read(buf, timeout_ms);
+        int wait = -1;
+        if (timeout_ms >= 0) {
+            const auto left = std::chrono::duration_cast<std::chrono::milliseconds>(deadline - std::chrono::steady_clock::now()).count();
+            if (left <= 0) return std::nullopt;
+            wait = static_cast<int>(left);
+        }
+        auto n = s.read(buf, wait);
         if (!n || *n == 0) return std::nullopt;
         pending.insert(pending.end(), buf, buf + *n);
     }

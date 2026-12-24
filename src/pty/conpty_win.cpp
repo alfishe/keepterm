@@ -615,6 +615,31 @@ std::optional<std::wstring> openconsole_path() {
     return path;
 }
 
+// The console title a client gets when it is started without one: the full path of its program,
+// as Windows gives it (ConPTY clients see the same). OpenConsole passes its own startup title down
+// to the client it starts; without it that would be the path of keepterm-conhost.exe. The
+// program is searched for in the child's folder, then like CreateProcessW does (the folder of
+// keepterm, the current folder, the system folders, PATH); when not found, the name as given.
+namespace {
+
+std::wstring client_title(const std::string& program, const std::wstring& cwd) {
+    const std::wstring name = widen(program);
+    wchar_t buf[MAX_PATH * 2];
+    auto search = [&](const wchar_t* dir) -> std::optional<std::wstring> {
+        const DWORD n = ::SearchPathW(dir, name.c_str(), L".exe", static_cast<DWORD>(std::size(buf)), buf, nullptr);
+        if (n == 0 || n >= std::size(buf)) return std::nullopt;
+        return std::wstring(buf, n);
+    };
+    // A relative name is looked up in the child's folder first, then in the usual order.
+    if (!cwd.empty()) {
+        if (auto p = search(cwd.c_str())) return *p;
+    }
+    if (auto p = search(nullptr)) return *p;
+    return name;
+}
+
+}  // namespace
+
 Result<std::unique_ptr<IPty>> spawn_openconsole(const SpawnSpec& spec, const std::wstring& conhost_exe) {
     if (spec.argv.empty()) return make_error(Errc::invalid_argument, "empty argv");
     clear_ctrl_c_ignore();
@@ -679,6 +704,8 @@ Result<std::unique_ptr<IPty>> spawn_openconsole(const SpawnSpec& spec, const std
     si.StartupInfo.hStdInput = in_r.get();
     si.StartupInfo.hStdOutput = out_w.get();
     si.StartupInfo.hStdError = out_w.get();
+    std::wstring title = client_title(spec.argv.front(), cwd);
+    si.StartupInfo.lpTitle = title.data();
     si.lpAttributeList = attrs;
     PROCESS_INFORMATION pi{};
     const BOOL ok = ::CreateProcessW(conhost_exe.c_str(), cmd.data(), nullptr, nullptr, TRUE,

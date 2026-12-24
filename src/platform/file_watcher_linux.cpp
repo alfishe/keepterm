@@ -70,6 +70,7 @@ private:
                 for (ssize_t off = 0; off < n;) {
                     const auto* ev = reinterpret_cast<const inotify_event*>(buf + off);
                     off += static_cast<ssize_t>(sizeof(inotify_event) + ev->len);
+                    count_os_events(1);
                     if (ev->mask & IN_Q_OVERFLOW) {
                         for (const auto& [wd, d] : dirs_) out.push_back({FsEvent::Kind::overflow, d, {}});
                         continue;

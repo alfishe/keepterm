@@ -88,7 +88,9 @@ public:
     std::size_t bytes() const { return cell_bytes_ + count_ * sizeof(Line); }
     // Heap held by the rows: the pages (frozen ones compressed) and the long rows' blocks, the
     // ring slots and the decoded pages.
-    std::size_t heap_bytes() const { return cap_bytes_ + ring_.capacity() * sizeof(Slot) + decoded_bytes_; }
+    std::size_t heap_bytes() const {
+        return cap_bytes_ + std::size_t{spare_cap_} * sizeof(Cell) + ring_.capacity() * sizeof(Slot) + decoded_bytes_;
+    }
     // Pages and how many of them are frozen (tests, figures).
     std::size_t pages() const { return pages_.size(); }
     std::size_t frozen_pages() const;
@@ -158,6 +160,10 @@ private:
     void freeze(Page& p);
     void thaw(Page& p);
     void drop_decoded() const;
+    void drop_spare() {
+        spare_.reset();
+        spare_cap_ = 0;
+    }
     // Drops the oldest row.
     void evict_oldest();
     // Evicts while over the byte budget, keeping at least one row.
@@ -188,6 +194,13 @@ private:
     std::size_t cap_bytes_ = 0;    // capacity of the pages, in bytes
     std::vector<Slot> ring_;
     std::deque<Page> pages_;   // oldest first; every page holds a live packed row
+    // The cells of the last page that emptied, for the next new page: a full scrollback empties
+    // its oldest page as often as it starts a new one, and allocating (the cells are zeroed:
+    // Cell has member initializers) and freeing (the allocator returns the pages to the OS) each
+    // time cost about a tenth of a host's CPU under a flood. Counted in heap_bytes(); dropped by
+    // clear(), shrink_to_limits() and freeze_cold().
+    std::unique_ptr<Cell[]> spare_;
+    uint32_t spare_cap_ = 0;
     uint64_t first_page_ = 0;  // serial number of pages_.front()
     mutable std::array<Decoded, kDecodedPages> decoded_;
     mutable std::size_t decoded_bytes_ = 0;

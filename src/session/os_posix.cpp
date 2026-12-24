@@ -28,6 +28,7 @@
 #include <sys/stat.h>
 #include <sys/time.h>
 #include <sys/types.h>
+#include <spawn.h>
 #include <sys/wait.h>
 #include <unistd.h>
 #if defined(__GLIBC__)
@@ -572,6 +573,35 @@ uint64_t process_start_time(uint32_t pid) {
         ++pos;
     }
     return std::strtoull(stat->c_str() + pos, nullptr, 10);
+#endif
+}
+
+void leak_report_at_exit() {
+#ifdef __APPLE__
+    const std::string dir = getenv_utf8("KEEPTERM_LEAKS_DIR");
+    if (dir.empty()) return;
+    const std::string pid = std::to_string(::getpid());
+    const std::string file = dir + "/keepterm-" + pid + ".leaks";
+    posix_spawn_file_actions_t fa;
+    ::posix_spawn_file_actions_init(&fa);
+    ::posix_spawn_file_actions_addopen(&fa, 1, file.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0600);   // no CLOEXEC: it is the child's stdout
+    ::posix_spawn_file_actions_adddup2(&fa, 1, 2);
+    char a0[] = "leaks";
+    std::vector<char> a1(pid.begin(), pid.end());
+    a1.push_back('\0');
+    char* argv[] = {a0, a1.data(), nullptr};
+    pid_t child = 0;
+    int status = -1;
+    if (::posix_spawn(&child, "/usr/bin/leaks", &fa, nullptr, argv, environ) == 0) {
+        while (::waitpid(child, &status, 0) < 0 && errno == EINTR) {
+        }
+    }
+    ::posix_spawn_file_actions_destroy(&fa);
+    const int code = (status >= 0 && WIFEXITED(status)) ? WEXITSTATUS(status) : -1;
+    if (FILE* f = std::fopen(file.c_str(), "a")) {
+        std::fprintf(f, "leaks exit %d\n", code);
+        std::fclose(f);
+    }
 #endif
 }
 

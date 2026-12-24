@@ -375,6 +375,9 @@ public:
 
     // Focus the shown tab's focused pane (after a tab switch, at start).
     void focus_active_pane();
+    // A pane's sleep notice went away while keyboard focus was in it (on its Wake button): at the
+    // end of this sync the pane becomes the tab's focused one and its terminal takes the keys.
+    void focus_after_wake(PaneKey k) { focus_after_wake_ = k; }
     TerminalWidget* terminal_widget(PaneKey) const;
     PaneKey focused_pane() const;
     // Where the shown tab's panes are laid out (window DIP).
@@ -437,6 +440,7 @@ private:
     bool resizing_ = false;
     TabKey shown_tab_ = 0;
     PaneKey shown_focus_ = 0;
+    PaneKey focus_after_wake_ = 0;   // see focus_after_wake()
 };
 
 }  // namespace kt::ui

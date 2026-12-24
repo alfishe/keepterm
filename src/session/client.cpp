@@ -134,9 +134,10 @@ SessionClient::SessionClient(std::unique_ptr<Conn> c, AttachOptions o, ClientEve
 
 Result<std::unique_ptr<SessionClient>> SessionClient::attach(const std::string& endpoint, const AttachOptions& o,
                                                              ClientEvents& ev) {
+    const auto deadline = Clock::now() + std::chrono::milliseconds(o.timeout_ms);   // connect and handshake
     auto c = Conn::connect(endpoint, o.timeout_ms);
     if (!c) return Unexpected(c.error());
-    auto h = (*c)->client_handshake(make_hello(o.role, std::nullopt), o.timeout_ms);
+    auto h = (*c)->client_handshake(make_hello(o.role, std::nullopt), std::max(1, left_ms(deadline)));
     if (!h) return Unexpected(h.error());
     proto::Attach a;
     a.mode = o.mode;
@@ -333,17 +334,18 @@ void SessionClient::reader_loop() {
 
 namespace {
 
-Result<std::unique_ptr<Conn>> cli_connect(const std::string& endpoint, int timeout_ms) {
-    auto c = Conn::connect(endpoint, timeout_ms);
+// One deadline for the connect, the handshake and the reply: a host that is slow at each step
+// must not take a multiple of the caller's timeout (suspend_all_hosts splits a budget on it).
+Result<std::unique_ptr<Conn>> cli_connect(const std::string& endpoint, Clock::time_point deadline) {
+    auto c = Conn::connect(endpoint, std::max(1, left_ms(deadline)));
     if (!c) return Unexpected(c.error());
-    auto h = (*c)->client_handshake(make_hello(proto::Role::Cli, std::nullopt), timeout_ms);
+    auto h = (*c)->client_handshake(make_hello(proto::Role::Cli, std::nullopt), std::max(1, left_ms(deadline)));
     if (!h) return Unexpected(h.error());
     return c;
 }
 
 template <class T>
-Result<T> await_reply(Conn& c, proto::Type type, int timeout_ms) {
-    const auto deadline = Clock::now() + std::chrono::milliseconds(timeout_ms);
+Result<T> await_reply(Conn& c, proto::Type type, Clock::time_point deadline) {
     for (;;) {
         auto f = c.recv(left_ms(deadline));
         if (!f) return Unexpected(f.error());
@@ -363,25 +365,28 @@ Result<T> await_reply(Conn& c, proto::Type type, int timeout_ms) {
 }  // namespace
 
 Result<proto::ProcessInfo> request_process_info(const std::string& endpoint, int timeout_ms) {
-    auto c = cli_connect(endpoint, timeout_ms);
+    const auto deadline = Clock::now() + std::chrono::milliseconds(timeout_ms);
+    auto c = cli_connect(endpoint, deadline);
     if (!c) return Unexpected(c.error());
     std::vector<std::byte> out;
     proto::encode_empty(proto::Type::ProcessInfoRequest, out);
     if (auto r = (*c)->send(out); !r) return Unexpected(r.error());
-    return await_reply<proto::ProcessInfo>(**c, proto::Type::ProcessInfo, timeout_ms);
+    return await_reply<proto::ProcessInfo>(**c, proto::Type::ProcessInfo, deadline);
 }
 
 Result<proto::AgentContext> request_agent_context(const std::string& endpoint, int timeout_ms) {
-    auto c = cli_connect(endpoint, timeout_ms);
+    const auto deadline = Clock::now() + std::chrono::milliseconds(timeout_ms);
+    auto c = cli_connect(endpoint, deadline);
     if (!c) return Unexpected(c.error());
     std::vector<std::byte> out;
     proto::encode_empty(proto::Type::AgentContextRequest, out);
     if (auto r = (*c)->send(out); !r) return Unexpected(r.error());
-    return await_reply<proto::AgentContext>(**c, proto::Type::AgentContext, timeout_ms);
+    return await_reply<proto::AgentContext>(**c, proto::Type::AgentContext, deadline);
 }
 
 Result<void> send_option(const std::string& endpoint, const std::string& key, const std::string& value, int timeout_ms) {
-    auto c = cli_connect(endpoint, timeout_ms);
+    const auto deadline = Clock::now() + std::chrono::milliseconds(timeout_ms);
+    auto c = cli_connect(endpoint, deadline);
     if (!c) return Unexpected(c.error());
     std::vector<std::byte> out;
     proto::encode(proto::SetOption{key, value, 0}, out);
@@ -389,7 +394,7 @@ Result<void> send_option(const std::string& endpoint, const std::string& key, co
     // A PING round trip: the host has read the option before the connection goes.
     std::vector<std::byte> ping;
     proto::encode_ping(proto::Ping{1}, false, ping);
-    if (r && (*c)->send(ping)) (void)await_reply<proto::Ping>(**c, proto::Type::Pong, timeout_ms);
+    if (r && (*c)->send(ping)) (void)await_reply<proto::Ping>(**c, proto::Type::Pong, deadline);
     (*c)->shutdown();
     return r;
 }
@@ -408,17 +413,18 @@ Result<void> send_agent_statusline(const std::string& endpoint, const proto::Age
 }
 
 Result<proto::KillResult> request_kill(const std::string& endpoint, const proto::Kill& k, int timeout_ms) {
-    auto c = cli_connect(endpoint, timeout_ms);
+    const auto deadline = Clock::now() + std::chrono::milliseconds(timeout_ms);
+    auto c = cli_connect(endpoint, deadline);
     if (!c) return Unexpected(c.error());
     std::vector<std::byte> out;
     proto::encode(k, out);
     if (auto r = (*c)->send(out); !r) return Unexpected(r.error());
-    return await_reply<proto::KillResult>(**c, proto::Type::KillResult, timeout_ms);
+    return await_reply<proto::KillResult>(**c, proto::Type::KillResult, deadline);
 }
 
 Result<std::pair<std::vector<std::byte>, uint64_t>> request_snapshot(const std::string& endpoint, int timeout_ms) {
     const auto deadline = Clock::now() + std::chrono::milliseconds(timeout_ms);
-    auto c = cli_connect(endpoint, timeout_ms);
+    auto c = cli_connect(endpoint, deadline);
     if (!c) return Unexpected(c.error());
     proto::Attach a;
     a.mode = proto::AttachMode::View;

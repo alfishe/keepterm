@@ -69,10 +69,12 @@ On Linux the GUI runs on X11, and on Wayland through Xwayland. `SHA256SUMS` list
 CMake 3.28+, Ninja, and a C++20 compiler: MSVC 2022, Apple clang, or GCC or clang (tested: GCC 13 and 14, clang 18). All third-party code is in `third_party/`; nothing is downloaded.
 
 ```sh
-cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
-cmake --build build
-build/src/keepterm --version
+cmake -S . -B scratch/build/rel -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build scratch/build/rel
+scratch/build/rel/src/keepterm --version
 ```
+
+Everything a build or a test run writes stays in the git-ignored `scratch/` of the checkout: build trees in `scratch/build/<name>`, test files in `scratch/t` (`ctest` sets `TMPDIR`/`TMP`/`TEMP` there), never the system temp folder. `source tools/env.sh` (`. tools\env.ps1` on Windows) first points the compiler's and the tools' temp files and caches there too.
 
 On Windows, use a "x64 Native Tools" prompt of Visual Studio 2022. Packages: `cpack -G TGZ|DEB|DragNDrop|ZIP` in the build folder; `.github/workflows/release.yml` shows the exact release build.
 

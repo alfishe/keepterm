@@ -1,11 +1,12 @@
 # Per-toolchain flags, OS API baselines and static runtimes.
 
 if(WIN32)
-    # Layer 1 of the API baseline: headers of build 14393.
+    # Layer 1 of the API baseline: Windows 7 SP1 headers. A newer API does not
+    # compile; it is reached at run time (GetProcAddress) with a path for the older systems.
     add_compile_definitions(
-        _WIN32_WINNT=0x0A00
-        WINVER=0x0A00
-        NTDDI_VERSION=0x0A000002
+        _WIN32_WINNT=0x0601
+        WINVER=0x0601
+        NTDDI_VERSION=0x06010000
         WIN32_LEAN_AND_MEAN
         NOMINMAX
         UNICODE

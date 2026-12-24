@@ -949,15 +949,18 @@ void Host::finish(bool delete_folder) {
             (void)write_recovery_record(state_dir_, record_);
         }
     }
-    // Let the writers drain what is queued (EXIT_STATUS), then close the connections.
-    const auto deadline = Clock::now() + 500ms;
+    // Let the writers drain what is queued (EXIT_STATUS, a kill's answer), then close the
+    // connections. The bound only costs when something is left: a loaded machine (or valgrind)
+    // needed more than the 500 ms it was.
+    const auto deadline = Clock::now() + 3s;
     for (;;) {
         bool empty = replies_due_.load() == 0;
         {
             std::lock_guard lk(mu_);
             for (auto& c : clients_) {
                 std::lock_guard ql(c->qmu);
-                if (!c->q.empty() && !c->closed) empty = false;
+                // A frame the writer took is not in q any more: wait for its write too.
+                if ((!c->q.empty() || c->sending) && !c->closed) empty = false;
             }
         }
         if (empty || Clock::now() > deadline) break;
@@ -967,6 +970,7 @@ void Host::finish(bool delete_folder) {
         std::lock_guard lk(mu_);
         for (auto& c : clients_) c->conn->shutdown();
     }
+    os::leak_report_at_exit();   // tests: what is live stays reachable (the Host is on main's stack)
     std::_Exit(0);
 }
 
@@ -1003,6 +1007,7 @@ void Host::on_shutdown(bool final, bool end_tree) {
         std::this_thread::sleep_for(std::chrono::milliseconds(150));
     }
     // The shell gets SIGHUP (POSIX) or its console closes (Windows) when we exit.
+    os::leak_report_at_exit();
     std::_Exit(0);
 }
 
@@ -1079,9 +1084,11 @@ void Host::accept_loop(ipc::Listener* l) {
 
 void Host::enqueue(Client& c, std::vector<std::byte> frame) {
     bool lagging = false;
+    bool was_empty = false;
     {
         std::lock_guard ql(c.qmu);
         if (c.closed) return;
+        was_empty = c.q.empty();
         c.qbytes += frame.size();
         c.q.push_back(std::move(frame));
         lagging = c.live && c.qbytes > kMaxClientQueue;
@@ -1101,7 +1108,9 @@ void Host::enqueue(Client& c, std::vector<std::byte> frame) {
         }
         send_snapshot(c, true);
     }
-    c.qcv.notify_one();
+    // The writer sleeps only on an empty queue (it checks under qmu): a wake per frame cost a
+    // futex call per output chunk under a flood.
+    if (was_empty || lagging) c.qcv.notify_one();
 }
 
 void Host::broadcast(const std::vector<std::byte>& frame) {
@@ -1796,18 +1805,38 @@ void Host::wake_agent() {
 }
 
 void Host::client_writer(std::shared_ptr<Client> c) {
+    // Frames queued meanwhile go out in one write, up to kWriteBatch: an output frame is one PTY
+    // read (about 1 KiB on macOS), and a write per frame was a syscall per KiB under a flood.
+    // The batch buffer is kept while frames flow and freed after a quiet moment.
+    constexpr std::size_t kWriteBatch = 64 * 1024;
+    std::vector<std::byte> batch;
     for (;;) {
         std::vector<std::byte> f;
         {
             std::unique_lock ql(c->qmu);
-            c->qcv.wait(ql, [&] { return c->closed || !c->q.empty(); });
+            auto ready = [&] { return c->closed || !c->q.empty(); };
+            if (!c->qcv.wait_for(ql, std::chrono::seconds(2), ready)) {
+                std::vector<std::byte>().swap(batch);
+                c->qcv.wait(ql, ready);
+            }
             if (c->q.empty()) break;
             f = std::move(c->q.front());
             c->q.pop_front();
             c->qbytes -= f.size();
+            if (!c->q.empty() && f.size() + c->q.front().size() <= kWriteBatch) {
+                batch.assign(f.begin(), f.end());
+                while (!c->q.empty() && batch.size() + c->q.front().size() <= kWriteBatch) {
+                    const std::vector<std::byte>& g = c->q.front();
+                    batch.insert(batch.end(), g.begin(), g.end());
+                    c->qbytes -= g.size();
+                    c->q.pop_front();
+                }
+                f.swap(batch);   // f sends; batch keeps the old frame's buffer for the next time
+            }
             c->sending = f.size();
         }
         const bool sent = static_cast<bool>(c->conn->send(f));
+        if (f.capacity() >= batch.capacity()) f.swap(batch);   // the bigger buffer stays for batching
         f = {};
         {
             std::lock_guard ql(c->qmu);
@@ -2660,8 +2689,13 @@ int host_main(int argc, char** argv, int i) {
 #else
     (void)explicit_pty;
 #endif
-    Host h(std::move(o));
-    return h.run();
+    int rc = 0;
+    {
+        Host h(std::move(o));
+        rc = h.run();
+    }
+    os::leak_report_at_exit();
+    return rc;
 }
 
 }  // namespace kt::session

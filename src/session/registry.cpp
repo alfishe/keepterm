@@ -3,6 +3,7 @@
 #include "session/registry.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cstdlib>
 #include <future>
 #include <set>
@@ -106,13 +107,16 @@ ProbeFacts real_probe_facts(int timeout_ms) {
     f.boot_id = [] { return os::boot_id(); };
     f.start_time = [](uint32_t pid) { return os::process_start_time(pid); };
     f.hello = [timeout_ms](const RegistryRecord& rec) -> std::optional<std::pair<proto::Hello, uint32_t>> {
+        // One bound for the connect and the answer (a busy pipe can take the connect's share).
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeout_ms);
         auto c = Conn::connect(rec.endpoint, timeout_ms);
         if (!c) return std::nullopt;
         // A level-less HELLO exchange: a rejection still tells us the host is there.
         std::vector<std::byte> out;
         proto::encode(make_hello(proto::Role::Cli, std::nullopt), out);
         if (!(*c)->send(out)) return std::nullopt;
-        auto fr = (*c)->recv(timeout_ms);
+        const auto left = std::chrono::duration_cast<std::chrono::milliseconds>(deadline - std::chrono::steady_clock::now()).count();
+        auto fr = (*c)->recv(static_cast<int>(std::max<long long>(1, left)));
         if (!fr || !*fr) return std::nullopt;
         proto::Hello h;
         if ((*fr)->type == static_cast<uint16_t>(proto::Type::HelloReject)) {

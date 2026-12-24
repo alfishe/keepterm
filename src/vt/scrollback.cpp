@@ -154,6 +154,7 @@ void Scrollback::thaw(Page& p) {
 }
 
 std::size_t Scrollback::freeze_cold() {
+    drop_spare();   // a quiet spell: the memory goes back
     if (!compress_ || pages_.size() <= kHotPages) return 0;
     drop_decoded();
     std::size_t n = 0;
@@ -185,7 +186,12 @@ void Scrollback::store(Slot& s, std::span<const Cell> cells) {
     if (pages_.empty() || pages_.back().cap != per_page || pages_.back().cap - pages_.back().used < n) {
         Page fresh;
         fresh.cap = static_cast<uint32_t>(per_page);
-        fresh.cells = std::make_unique_for_overwrite<Cell[]>(per_page);
+        if (spare_ && spare_cap_ == per_page) {
+            fresh.cells = std::move(spare_);
+            spare_cap_ = 0;
+        } else {
+            fresh.cells = std::make_unique_for_overwrite<Cell[]>(per_page);
+        }
         cap_bytes_ += per_page * sizeof(Cell);
         pages_.push_back(std::move(fresh));
     }
@@ -205,6 +211,10 @@ void Scrollback::release(Slot& s, bool front) {
         if (!front) p.used -= s.n;   // the newest packed row's cells are the last handed out
         if (--p.rows == 0) {
             cap_bytes_ -= p.cost();
+            if (!p.frozen() && p.cap == page_cells()) {
+                spare_ = std::move(p.cells);
+                spare_cap_ = p.cap;
+            }
             if (front) {
                 pages_.pop_front();
                 ++first_page_;
@@ -242,6 +252,7 @@ void Scrollback::repack() {
     drop_decoded();
     first_page_ += pages_.size();
     std::deque<Page>().swap(pages_);
+    drop_spare();
     cap_bytes_ = 0;
     for (std::size_t i = 0; i < count_; ++i) {
         Slot& s = slot(i);
@@ -344,6 +355,7 @@ void Scrollback::clear() {
     ring_.shrink_to_fit();
     first_page_ += pages_.size();
     std::deque<Page>().swap(pages_);
+    drop_spare();
     head_ = 0;
     count_ = 0;
     cell_bytes_ = 0;

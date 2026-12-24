@@ -1,4 +1,6 @@
 # ---------------------------------------------------------------- build output
+# Everything builds and tests write: build trees in scratch/build/<name>, test files in scratch/t.
+/scratch/
 build/
 build-*/
 out/

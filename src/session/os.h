@@ -100,6 +100,12 @@ Result<void> kill_process(uint32_t pid, uint64_t start_time);
 // Returns once the process is gone, or an error when it would not go.
 Result<void> end_process(uint32_t pid, uint64_t start_time, std::chrono::milliseconds grace);
 
+// Tests (macOS): with KEEPTERM_LEAKS_DIR set, runs `leaks <own pid>` and writes its report to
+// <dir>/keepterm-<pid>.leaks, ending with a line "leaks exit <status>" (0: none, 1: leaks). Called
+// by the session host once its Host is gone; `leaks --atExit` cannot be used on the tests because
+// it stops the middle process of the host's double fork. Elsewhere it does nothing.
+void leak_report_at_exit();
+
 struct BootId {
     std::array<uint8_t, 16> bytes{};
     bool exact = false;   // Linux boot_id: a mismatch is final

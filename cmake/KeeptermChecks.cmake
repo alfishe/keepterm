@@ -21,7 +21,7 @@ endif()
 find_package(Python3 COMPONENTS Interpreter QUIET)
 if(Python3_Interpreter_FOUND)
     add_test(NAME check_icon_generated
-        COMMAND ${Python3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/tools/gen_icon.py --check)
+        COMMAND ${Python3_EXECUTABLE} -B ${PROJECT_SOURCE_DIR}/tools/gen_icon.py --check)
     set_tests_properties(check_icon_generated PROPERTIES LABELS check TIMEOUT 300)
 endif()
 

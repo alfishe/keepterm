@@ -26,8 +26,8 @@ struct ProcFacts {
 };
 using ProcReader = std::function<std::optional<ProcFacts>(uint32_t pid)>;
 
-// A reader over the live process table. On Windows it takes one Toolhelp snapshot when first
-// called; on POSIX every call reads the process.
+// A reader over the live process table: every call reads the process (Windows: its parent and
+// image, cached for the reader's life; no snapshot of the whole table).
 ProcReader make_proc_reader();
 // argv and cwd of a process (empty when unreadable). Windows: from the PEB, the command line
 // split as CommandLineToArgvW does; cached per process (the directory for 2 s).

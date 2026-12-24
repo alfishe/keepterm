@@ -27,4 +27,8 @@ struct SuspendReport {
 SuspendReport suspend_all_hosts(const os::Paths&, const std::string& last = {},
                                 std::chrono::milliseconds budget = std::chrono::seconds(6));
 
+// The part of a host's remaining budget spent waiting for its answer to Suspend; the rest is kept
+// for ending it from outside (exposed for tests).
+std::chrono::milliseconds ask_share(std::chrono::milliseconds left);
+
 }  // namespace kt::session

@@ -1,4 +1,5 @@
-// Process facts on Windows: one Toolhelp snapshot per chain, GetProcessTimes for creation times,
+// Process facts on Windows: per-process queries for a chain (parent and image), one Toolhelp
+// snapshot for children and descendants, GetProcessTimes for creation times,
 // the command line and the directory from the process's PEB (session/cwd.h), throttled: the
 // command line is read once per process, the directory at most every 2 s per process.
 #include <windows.h>
@@ -6,6 +7,7 @@
 #include <tlhelp32.h>
 
 #include <chrono>
+#include <iterator>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -41,29 +43,59 @@ struct Row {
     std::string image;
 };
 
+using NtQueryInformationProcessFn = LONG(NTAPI*)(HANDLE, ULONG, PVOID, ULONG, PULONG);
+
+NtQueryInformationProcessFn nt_query() {
+    static const NtQueryInformationProcessFn f = [] {
+        HMODULE ntdll = ::GetModuleHandleW(L"ntdll.dll");
+        FARPROC p = ntdll ? ::GetProcAddress(ntdll, "NtQueryInformationProcess") : nullptr;
+        return reinterpret_cast<NtQueryInformationProcessFn>(reinterpret_cast<void*>(p));
+    }();
+    return f;
+}
+
+struct BasicInfo {   // PROCESS_BASIC_INFORMATION
+    LONG_PTR exit_status;
+    PVOID peb;
+    ULONG_PTR affinity;
+    LONG_PTR base_priority;
+    ULONG_PTR pid;
+    ULONG_PTR parent_pid;
+};
+
+// The parent id (as Toolhelp reports it: kept after the parent died) and the image of one process.
+std::optional<Row> query_row(uint32_t pid) {
+    const NtQueryInformationProcessFn q = nt_query();
+    if (!q) return std::nullopt;
+    HANDLE h = ::OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+    if (!h) return std::nullopt;
+    std::optional<Row> row;
+    BasicInfo bi{};
+    ULONG got = 0;
+    wchar_t path[MAX_PATH * 2];
+    DWORD n = static_cast<DWORD>(std::size(path));
+    if (q(h, 0 /* ProcessBasicInformation */, &bi, sizeof bi, &got) >= 0 && ::QueryFullProcessImageNameW(h, 0, path, &n)) {
+        row = Row{static_cast<uint32_t>(bi.parent_pid), image_name(narrow(path))};
+    }
+    ::CloseHandle(h);
+    return row;
+}
+
 }  // namespace
 
 ProcReader make_proc_reader() {
-    auto table = std::make_shared<std::optional<std::unordered_map<uint32_t, Row>>>();
-    return [table](uint32_t pid) -> std::optional<ProcFacts> {
+    // Per process, not a Toolhelp snapshot: a snapshot gathers counters for every process and
+    // thread of the machine (milliseconds with a few hundred processes, every second per host
+    // while a program runs in the pane), and a chain needs two or three processes.
+    auto rows = std::make_shared<std::unordered_map<uint32_t, std::optional<Row>>>();
+    return [rows](uint32_t pid) -> std::optional<ProcFacts> {
         if (pid == 0) return std::nullopt;
-        if (!*table) {
-            table->emplace();
-            HANDLE snap = ::CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
-            if (snap != INVALID_HANDLE_VALUE) {
-                PROCESSENTRY32W pe{};
-                pe.dwSize = sizeof pe;
-                for (BOOL ok = ::Process32FirstW(snap, &pe); ok; ok = ::Process32NextW(snap, &pe)) {
-                    (**table)[pe.th32ProcessID] = Row{pe.th32ParentProcessID, image_name(narrow(pe.szExeFile))};
-                }
-                ::CloseHandle(snap);
-            }
-        }
-        const auto it = (*table)->find(pid);
-        if (it == (*table)->end()) return std::nullopt;
+        auto it = rows->find(pid);
+        if (it == rows->end()) it = rows->emplace(pid, query_row(pid)).first;
+        if (!it->second) return std::nullopt;
         ProcFacts f;
-        f.ppid = it->second.ppid;
-        f.image = it->second.image;
+        f.ppid = it->second->ppid;
+        f.image = it->second->image;
         f.start = creation_time(pid);
         // FILETIME: 100 ns since 1601-01-01.
         constexpr uint64_t kEpoch = 116444736000000000ull;

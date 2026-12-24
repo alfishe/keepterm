@@ -12,6 +12,19 @@
 #include "../host/cmdline.h"
 
 // Assumes that it will find <m> in the calling environment.
+#if defined(__clang__)
+// keepterm (patches/0003): with clang-cl an empty __VA_OPT__ leaves an empty argument that the
+// argument counting of TraceLoggingWrite takes for a field; the GNU comma elision does not.
+#define TraceConsoleAPICallWithOrigin(ApiName, ...)                  \
+    TraceLoggingWrite(                                               \
+        g_hConhostV2EventTraceProvider,                              \
+        "API_" ApiName,                                              \
+        TraceLoggingPid(TraceGetProcessId(m), "OriginatingProcess"), \
+        TraceLoggingTid(TraceGetThreadId(m), "OriginatingThread"),   \
+        TraceLoggingLevel(WINEVENT_LEVEL_VERBOSE),                   \
+        TraceLoggingKeyword(TIL_KEYWORD_TRACE),                      \
+        ##__VA_ARGS__);
+#else
 #define TraceConsoleAPICallWithOrigin(ApiName, ...)                  \
     TraceLoggingWrite(                                               \
         g_hConhostV2EventTraceProvider,                              \
@@ -21,6 +34,7 @@
         __VA_ARGS__ __VA_OPT__(, )                                   \
             TraceLoggingLevel(WINEVENT_LEVEL_VERBOSE),               \
         TraceLoggingKeyword(TIL_KEYWORD_TRACE));
+#endif
 
 static DWORD TraceGetProcessId(CONSOLE_API_MSG* const m)
 {

@@ -137,7 +137,7 @@ private:
         }
     }
 
-    static void collect(Watch& w, std::vector<FsEvent>& out) {
+    void collect(Watch& w, std::vector<FsEvent>& out) {
         DWORD bytes = 0;
         const BOOL ok = ::GetOverlappedResult(w.handle, &w.ov, &bytes, FALSE);
         w.pending = false;
@@ -149,6 +149,7 @@ private:
             const auto* base = reinterpret_cast<const std::byte*>(w.buf.data());
             for (DWORD off = 0;;) {
                 const auto* info = reinterpret_cast<const FILE_NOTIFY_INFORMATION*>(base + off);
+                count_os_events(1);
                 const std::wstring name(info->FileName, info->FileNameLength / sizeof(WCHAR));
                 const bool removed =
                     info->Action == FILE_ACTION_REMOVED || info->Action == FILE_ACTION_RENAMED_OLD_NAME;

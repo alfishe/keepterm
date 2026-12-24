@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <utility>
 
 namespace kt::ui {
 
@@ -630,6 +631,17 @@ void PaneFrame::update(const PaneItem& p, bool focused, bool multi, bool zoomed)
     }
     exit_box_->set_visible(p.exited);
     const bool asleep = !p.exited && !p.asleep.empty();
+    if (!asleep && asleep_->visible()) {
+        // The agent woke. A click on Wake gave the button the keyboard focus; hidden, it would keep
+        // it and every key would go nowhere. Focus elsewhere (a field, the palette) is left alone.
+        const Window* w = window();
+        for (const Widget* f = w ? w->focused() : nullptr; f; f = f->parent()) {
+            if (f == asleep_) {
+                mv_.focus_after_wake(pane_);
+                break;
+            }
+        }
+    }
     asleep_->set_visible(asleep);
     if (!asleep || p.wake_error != wake_error_) waking_ = false;   // woke, or the wake failed
     wake_error_ = asleep ? p.wake_error : std::string();
@@ -1890,6 +1902,12 @@ void MainView::sync() {
         Widget* f = w ? w->focused() : nullptr;
         const bool focus_in_terminals = !f || dynamic_cast<TerminalWidget*>(f) != nullptr;
         if (focus_in_terminals) focus_active_pane();
+    }
+    if (const PaneKey k = std::exchange(focus_after_wake_, 0)) {
+        if (TerminalWidget* tw = terminal_widget(k)) {
+            if (t && t->focused != k) view_.focus_pane(k);   // the next sync follows the model
+            if (Window* w = window()) w->set_focus(tw, false);
+        }
     }
     invalidate_layout();
 }

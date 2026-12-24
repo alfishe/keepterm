@@ -24,6 +24,21 @@ struct Outcome {
     std::atomic<int> state{0};   // 0 running, 1 saved, 2 killed, 3 failed
 };
 
+// What run_batch waits past the deadline for an ending from outside to show.
+constexpr std::chrono::milliseconds kBatchGrace{1000};
+constexpr std::chrono::milliseconds kOutsideGrace{800};
+
+}  // namespace
+
+std::chrono::milliseconds ask_share(std::chrono::milliseconds left) {
+    // The rest of the budget is kept for ending the host from outside: listing its programs
+    // reads the process table, which takes hundreds of ms on a loaded machine.
+    const auto keep = std::clamp(left / 10, std::chrono::milliseconds(600), std::chrono::milliseconds(3000));
+    return std::max(left - keep, std::chrono::milliseconds(200));
+}
+
+namespace {
+
 bool running(const RegistryRecord& r) { return r.host.pid && os::process_matches(r.host.pid, r.host.start_time); }
 
 void wait_gone(const RegistryRecord& r, Clock::time_point until) {
@@ -64,8 +79,8 @@ void end_one(const Registry& reg, const DiscoveredSession& d, Clock::time_point 
         k.mode = proto::KillMode::Suspend;
         // Each host has its own thread: the answer may take the budget, less a moment for the
         // kill from outside. A loaded machine (or a sanitizer build) can be slow to answer.
-        auto left = std::chrono::duration_cast<std::chrono::milliseconds>(deadline - Clock::now()).count();
-        auto res = request_kill(r.endpoint, k, static_cast<int>(std::max<long long>(left - 600, 200)));
+        const auto left = std::chrono::duration_cast<std::chrono::milliseconds>(deadline - Clock::now());
+        auto res = request_kill(r.endpoint, k, static_cast<int>(ask_share(left).count()));
         if (res && res->ok) {
             wait_gone(r, deadline);
             if (running(r)) log::warn("session", "suspend: " + r.id.str() + " answered but did not end in time, ending it");
@@ -84,7 +99,9 @@ void end_one(const Registry& reg, const DiscoveredSession& d, Clock::time_point 
     const std::vector<ProcEntry> kids = list_descendants(r.host.pid);
     (void)os::kill_process(r.host.pid, r.host.start_time);
     for (const ProcEntry& k : kids) (void)os::kill_process(k.pid, k.start);
-    wait_gone(r, Clock::now() + std::chrono::milliseconds(500));
+    // SIGKILL is certain, but a big process (a sanitizer build maps terabytes) takes a while to
+    // go on a loaded machine: wait up to the batch's grace after the deadline.
+    wait_gone(r, std::max(Clock::now() + std::chrono::milliseconds(500), deadline + kOutsideGrace));
     if (running(r)) {
         out.state = 3;
         return;
@@ -119,7 +136,7 @@ SuspendReport suspend_all_hosts(const os::Paths& paths, const std::string& last,
             outs.push_back(o);
             std::thread([reg, d, deadline, o] { end_one(reg, d, deadline, *o); }).detach();
         }
-        const auto hard = deadline + std::chrono::milliseconds(1000);
+        const auto hard = deadline + kBatchGrace;
         for (;;) {
             bool done = true;
             for (auto& o : outs) done = done && o->state.load() != 0;

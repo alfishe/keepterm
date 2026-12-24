@@ -317,11 +317,16 @@ Result<std::unique_ptr<IPty>> spawn(const SpawnSpec& spec, BackendChoice choice,
     // becomes responsible for itself, as in Terminal.app and iTerm2. The call is SPI (not in
     // the SDK), so it is looked up at run time; without it the shell starts as before. The
     // attributes are made here: the child of a threaded process must not allocate.
+    // KEEPTERM_PTY_DISCLAIM=0 keeps the parent responsible: the test suites set it, because a
+    // disclaimed program is judged by its own TCC grants, and /bin/bash or a test helper has none
+    // for the external volume the checkout's scratch/ is on.
     using DisclaimFn = int (*)(posix_spawnattr_t*, int);
     static const auto disclaim_fn =
         reinterpret_cast<DisclaimFn>(::dlsym(RTLD_DEFAULT, "responsibility_spawnattrs_setdisclaim"));
+    const char* disclaim_env = std::getenv("KEEPTERM_PTY_DISCLAIM");
+    const bool disclaim_wanted = !(disclaim_env && std::strcmp(disclaim_env, "0") == 0);
     posix_spawnattr_t spawn_attr;
-    bool disclaim = disclaim_fn && ::posix_spawnattr_init(&spawn_attr) == 0;
+    bool disclaim = disclaim_wanted && disclaim_fn && ::posix_spawnattr_init(&spawn_attr) == 0;
     if (disclaim && (::posix_spawnattr_setflags(&spawn_attr, POSIX_SPAWN_SETEXEC) != 0 || disclaim_fn(&spawn_attr, 1) != 0)) {
         ::posix_spawnattr_destroy(&spawn_attr);
         disclaim = false;

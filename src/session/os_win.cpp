@@ -544,6 +544,8 @@ uint64_t process_start_time(uint32_t pid) {
     return pty::win::creation_time(h.get());
 }
 
+void leak_report_at_exit() {}
+
 bool process_matches(uint32_t pid, uint64_t start_time) {
     const uint64_t st = process_start_time(pid);
     return st != 0 && st == start_time;

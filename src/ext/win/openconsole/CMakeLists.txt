@@ -1,9 +1,9 @@
 # keepterm-conhost: the headless console host of the OpenConsole PTY backend,
 # built from the vendored OpenConsole (third_party/openconsole, microsoft/terminal v1.25.3521.0,
 # MIT) with WIL, GSL and fmt from source. Windows only. The libraries follow the upstream MSBuild
-# projects (the lists were generated from them), without the window renderers. Two local patches, in
-# third_party/openconsole/patches/: the client report of client_report.cpp, and no window renderer
-# in the window code (headless only).
+# projects (the lists were generated from them), without the window renderers. Three local patches, in
+# third_party/openconsole/patches/: the client report of client_report.cpp, no window renderer in the
+# window code (headless only), and two spots that only MSVC compiled (clang-cl builds).
 #
 # Its own directory, so that keepterm's API-baseline definitions (_WIN32_WINNT, NTDDI_VERSION of
 # 14393, WIN32_LEAN_AND_MEAN, NOMINMAX) do not reach this code: it is built against the full SDK, like

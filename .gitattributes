@@ -16,3 +16,4 @@ third_party/openconsole/** -text
 third_party/wil/** -text
 third_party/gsl/** -text
 third_party/fmt/** -text
+third_party/lzma-sdk/** -text
