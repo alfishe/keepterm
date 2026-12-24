@@ -7,6 +7,30 @@ start a new empty `[Unreleased]`, and push the tag `vX.Y.Z`.
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-24
+
+- **Fixed: after Wake the keys went nowhere.** A click on the **Wake** button of a sleeping agent left the keyboard
+  focus on the button, which hides once the agent is up. The pane's terminal now gets the focus (and the pane becomes
+  the focused one of its tab), unless you moved the focus elsewhere meanwhile.
+
+- **Fixed (Windows): tab titles showed `keepterm-conhost.exe`.** With the fast console, a program that does not set
+  its own title (cmd, PowerShell) had the console host's path as its window title. It now has its own program path,
+  as with the Windows console host.
+
+- **Less CPU with many sessions on macOS.** keepterm watched its config folder with every subfolder, so every
+  session's history writes woke every other session and window. Subfolders are no longer watched.
+
+- **Less CPU while idle on Windows**, where keepterm checks which program runs in each pane: it now reads only the
+  pane's own processes instead of a snapshot of every process on the machine. **Heavy output is lighter on memory**:
+  the scrollback reuses a freed page instead of allocating one for every page it fills.
+
+- **Commands that ask a session (kill, process info, agent context, MCP frames) give up in time.** One time
+  limit now covers the whole request; before, connecting, the handshake and the answer each had their own, so a busy
+  session could make a command wait three times as long.
+
+- Windows builds: the code compiles against the Windows 7 SP1 headers (newer functions are looked up at run time),
+  and the bundled console host builds with clang-cl too.
+
 - **Output on Windows is about 40 times faster.** keepterm now ships its own console host, `keepterm-conhost.exe`,
   built from the open-source OpenConsole (Windows Terminal, MIT), and uses it for every pane on Windows 8 and later,
   Server 2016 included. A program that prints a lot (a build log, `cat` of a big file) reached about 2 MiB/s through
