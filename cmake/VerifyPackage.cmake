@@ -14,6 +14,10 @@
 # FONT_CHECK (default ON): `keepterm --font check` from the unpacked folder must pass: the fonts a
 # window starts with resolve and open on this machine. OFF where no fonts are installed (the
 # Linux build container; the Linux packages are checked in clean systems with fonts instead).
+# START_CHECK (default OFF): `keepterm --start-check` from the unpacked folder must pass: a window
+# starts, with its fonts, renderer and shell, and shows its first frame. Needs a desktop (the
+# Windows and macOS runners); Linux packages run it under X11 and Wayland in the verify jobs
+# (tools/start_check.py).
 # Every problem is listed; the script fails at the end if there was any.
 
 cmake_minimum_required(VERSION 3.28)
@@ -167,6 +171,20 @@ if(EXISTS "${main}")
         else()
             string(REGEX MATCH "terminal: [^\n]*" term "${out}")
             ok("${main_exe} --font check: ${term}")
+        endif()
+    endif()
+    # A window that does not come up: everything else can pass and the program still does not
+    # start for a user (0.4.0, 0.4.1).
+    if(START_CHECK)
+        execute_process(COMMAND ${CMAKE_COMMAND} -E env --unset=LD_LIBRARY_PATH --unset=DYLD_LIBRARY_PATH
+                "${main}" --start-check
+            OUTPUT_VARIABLE out ERROR_VARIABLE err RESULT_VARIABLE rc TIMEOUT 120)
+        if(NOT rc EQUAL 0 OR NOT out MATCHES "start check: ok")
+            problem("${main_exe} --start-check: rc=${rc}\n${out}${err}")
+        else()
+            string(REGEX MATCH "renderer: [^\n]*" rend "${out}")
+            string(REGEX MATCH "first frame: [^\n]*" first "${out}")
+            ok("${main_exe} --start-check: ${rend}, ${first}")
         endif()
     endif()
 endif()

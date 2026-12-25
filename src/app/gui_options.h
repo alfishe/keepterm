@@ -17,6 +17,7 @@ struct GuiOptions {
     std::string renderer;                  // --renderer <name>: wins over `renderer` (diagnostics)
     bool allow_software_adapter = false;   // --allow-software-adapter: GPU on llvmpipe / WARP (tests)
     bool verbose = false;                  // --verbose: info log lines on stderr
+    std::string ws;                        // --ws x11|wayland (Linux): the window system
 
     config::LoadOptions load_options() const { return session::load_options(config, sets); }
 

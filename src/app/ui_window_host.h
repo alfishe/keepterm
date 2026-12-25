@@ -25,6 +25,9 @@ class IFontSource;
 namespace kt::view {
 class AtlasTextures;
 }
+namespace kt::ui {
+class CsdBar;
+}
 
 namespace kt::app {
 
@@ -139,6 +142,10 @@ private:
     bool occluded_ = false;
     uint64_t timer_ = 0;
     bool closed_sent_ = false;
+    bool csd_ = false;                 // IWindow::client_decorations: the root sits under csd_bar_
+    ui::CsdBar* csd_bar_ = nullptr;
+    bool edge_cursor_ = false;         // a frame edge's resize cursor is up
+    platform::CursorShape ui_cursor_ = platform::CursorShape::arrow;   // the widgets' cursor
     std::shared_ptr<bool> alive_ = std::make_shared<bool>(true);
 };
 

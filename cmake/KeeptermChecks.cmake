@@ -23,6 +23,39 @@ if(Python3_Interpreter_FOUND)
     add_test(NAME check_icon_generated
         COMMAND ${Python3_EXECUTABLE} -B ${PROJECT_SOURCE_DIR}/tools/gen_icon.py --check)
     set_tests_properties(check_icon_generated PROPERTIES LABELS check TIMEOUT 300)
+
+    # Every vendored tree is what third_party/MANIFEST.toml says (tree_sha256), and the check
+    # catches a tree that differs (a fixture with a wrong hash).
+    add_test(NAME check_third_party COMMAND ${Python3_EXECUTABLE} -B ${PROJECT_SOURCE_DIR}/tools/check_third_party.py)
+    set_tests_properties(check_third_party PROPERTIES LABELS check)
+    set(kt_tp_fixture "${CMAKE_BINARY_DIR}/kt_check_fixtures/third_party")
+    file(WRITE "${kt_tp_fixture}/MANIFEST.toml" "[x]\npath = \"x\"\ntree_sha256 = \"0000\"\n")
+    file(WRITE "${kt_tp_fixture}/x/a.h" "/* changed */\n")
+    file(MAKE_DIRECTORY "${kt_tp_fixture}/unlisted")
+    add_test(NAME check_third_party_catches_changes
+        COMMAND ${Python3_EXECUTABLE} -B ${PROJECT_SOURCE_DIR}/tools/check_third_party.py --third-party ${kt_tp_fixture})
+    set_tests_properties(check_third_party_catches_changes PROPERTIES LABELS check
+        PASS_REGULAR_EXPRESSION "FAIL: x: tree_sha256 is [0-9a-f]+.*FAIL: third_party/unlisted has no MANIFEST")
+
+    # Linux: no system header outside the C library's, the kernel's and the compiler's went into
+    # the build (a vendored tree missing a header built against the system copy on every host
+    # with the -dev package, and failed in the clean release container). The fixture holds what
+    # it must catch (xkbcommon/, a top-level wayland-*.h) and what it must let through (glibc).
+    if(UNIX AND NOT APPLE)
+        add_test(NAME check_header_deps
+            COMMAND ${Python3_EXECUTABLE} -B ${PROJECT_SOURCE_DIR}/tools/check_header_deps.py
+                ${CMAKE_BINARY_DIR} ${CMAKE_MAKE_PROGRAM})
+        set_tests_properties(check_header_deps PROPERTIES LABELS check TIMEOUT 300)
+        set(kt_hd_fixture "${CMAKE_BINARY_DIR}/kt_check_fixtures/header_deps")
+        file(WRITE "${kt_hd_fixture}/a.o.d"
+            "a.o: /usr/include/stdio.h /usr/include/x86_64-linux-gnu/bits/types.h \\\n"
+            " /usr/include/xkbcommon/xkbcommon-compat.h /usr/include/wayland-client-core.h\n")
+        add_test(NAME check_header_deps_catches_system
+            COMMAND ${Python3_EXECUTABLE} -B ${PROJECT_SOURCE_DIR}/tools/check_header_deps.py ${kt_hd_fixture})
+        set_tests_properties(check_header_deps_catches_system PROPERTIES LABELS check
+            PASS_REGULAR_EXPRESSION "a.o used /usr/include/wayland-client-core.h.*a.o used /usr/include/xkbcommon/xkbcommon-compat.h"
+            FAIL_REGULAR_EXPRESSION "stdio.h|bits/types.h")
+    endif()
 endif()
 
 # Windows: both exes carry the application icon and the version (src/app/keepterm.rc.in).

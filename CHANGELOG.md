@@ -7,6 +7,25 @@ start a new empty `[Unreleased]`, and push the tag `vX.Y.Z`.
 
 ## [Unreleased]
 
+## [0.4.2] - 2026-12-25
+
+- **Linux: native Wayland.** keepterm opens its windows on Wayland itself (xdg-shell), so it starts in sessions
+  without Xwayland, such as a GNOME session started with `--no-x11` or a headless remote desktop session; before,
+  it quit at once with "no X display". It picks the window system the way the session announces it: Wayland when
+  `WAYLAND_DISPLAY` is set, else X11 when `DISPLAY` is set, and falls back to X11 (Xwayland) when Wayland does not
+  open. A login without either (ssh) opens no window on the screen of another login of the same user. `--ws x11` or `--ws wayland` picks one. Rendering on Wayland uses Vulkan, else the CPU (shared-memory
+  buffers); fractional scaling, the clipboard and the primary selection, input methods, drag and drop of files and
+  the cursor themes work. libwayland 1.20 or newer is needed; with an older one keepterm uses X11.
+
+- **Window buttons where the system draws no frame.** GNOME on Wayland leaves the title bar to the application:
+  the title bar of every keepterm window then has minimize, maximize and close buttons, moves the window when
+  dragged (double-click maximizes, right-click opens the window menu), and the window's edges resize it.
+
+- New command `keepterm --start-check`: starts a window as a user's start does (window system, fonts, renderer,
+  a shell), waits for the first frame on screen, prints what it used and exits; exit code 1 and the reason when the
+  window cannot start. It touches no saved workspace and no running keepterm. The release packages run it on every
+  platform, on Linux under X11 and under Wayland, before they are published.
+
 ## [0.4.1] - 2026-12-25
 
 - **Fixed: keepterm did not start when a font file could not be read.** The window closed at once, before it

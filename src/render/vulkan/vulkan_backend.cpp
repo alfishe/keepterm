@@ -14,7 +14,8 @@
 //
 // Frames: 2 in flight, one command buffer, fence and staging/instance buffers per slot.
 // end_frame submits the frame; present acquires a swapchain image, copies the target into it
-// (vkCmdCopyImage, or vkCmdBlitImage when the swapchain format is RGBA) and presents (FIFO).
+// (vkCmdCopyImage, or vkCmdBlitImage when the swapchain format is RGBA) and presents (FIFO;
+// MAILBOX on Wayland, see present_mode()).
 #define VK_NO_PROTOTYPES
 #include <vulkan/vulkan_core.h>
 
@@ -25,6 +26,9 @@
 #include <X11/Xlib.h>
 #include <dlfcn.h>
 #include <vulkan/vulkan_xlib.h>
+struct wl_display;
+struct wl_surface;
+#include <vulkan/vulkan_wayland.h>
 #endif
 
 #include <algorithm>
@@ -63,8 +67,11 @@ std::atomic<bool> g_validation_enabled{false};
 #define KT_VK_SURFACE_EXTENSION VK_KHR_WIN32_SURFACE_EXTENSION_NAME
 #define KT_VK_PLATFORM_INSTANCE_FUNCS(X) X(vkCreateWin32SurfaceKHR)
 #else
+// Both window systems of Linux: the instance enables whichever surface extensions the loader
+// has, and attach() takes the one of the window (X11 or Wayland).
 #define KT_VK_SURFACE_EXTENSION VK_KHR_XLIB_SURFACE_EXTENSION_NAME
-#define KT_VK_PLATFORM_INSTANCE_FUNCS(X) X(vkCreateXlibSurfaceKHR)
+#define KT_VK_SURFACE_EXTENSION_2 VK_KHR_WAYLAND_SURFACE_EXTENSION_NAME
+#define KT_VK_PLATFORM_INSTANCE_FUNCS(X) X(vkCreateXlibSurfaceKHR) X(vkCreateWaylandSurfaceKHR)
 #endif
 
 #define KT_VK_GLOBAL_FUNCS(X)                  \
@@ -354,7 +361,7 @@ public:
 
     Result<void> attach(const platform::NativeSurface& s, PxSize size, float scale) override {
         detach();
-        if (!surface_ext_) return make_error(Errc::unavailable, "the Vulkan surface extensions are missing");
+        if (!surface_ext_ && !surface_ext_2_) return make_error(Errc::unavailable, "the Vulkan surface extensions are missing");
         if (!swapchain_ext_) return make_error(Errc::unavailable, "VK_KHR_swapchain is missing");
         VkResult r = VK_ERROR_INITIALIZATION_FAILED;
 #ifdef _WIN32
@@ -365,13 +372,28 @@ public:
         ci.hwnd = static_cast<HWND>(s.handle);
         r = in_.vkCreateWin32SurfaceKHR(instance_, &ci, nullptr, &surface_);
 #else
-        if (s.ws != platform::WindowSystem::x11 || !s.display || !s.xid)
-            return make_error(Errc::not_supported, "Vulkan needs an X11 surface (Wayland is a later step)");
-        VkXlibSurfaceCreateInfoKHR ci{};
-        ci.sType = VK_STRUCTURE_TYPE_XLIB_SURFACE_CREATE_INFO_KHR;
-        ci.dpy = static_cast<Display*>(s.display);
-        ci.window = static_cast<Window>(s.xid);
-        r = in_.vkCreateXlibSurfaceKHR(instance_, &ci, nullptr, &surface_);
+        if (s.ws == platform::WindowSystem::wayland) {
+            if (!s.display || !s.handle) return make_error(Errc::invalid_argument, "Vulkan needs a wl_display and a wl_surface");
+            if (!surface_ext_2_ || !in_.vkCreateWaylandSurfaceKHR)
+                return make_error(Errc::unavailable, "the Vulkan loader has no VK_KHR_wayland_surface");
+            VkWaylandSurfaceCreateInfoKHR ci{};
+            ci.sType = VK_STRUCTURE_TYPE_WAYLAND_SURFACE_CREATE_INFO_KHR;
+            ci.display = static_cast<wl_display*>(s.display);
+            ci.surface = static_cast<wl_surface*>(s.handle);
+            r = in_.vkCreateWaylandSurfaceKHR(instance_, &ci, nullptr, &surface_);
+            wayland_ = true;
+        } else {
+            if (s.ws != platform::WindowSystem::x11 || !s.display || !s.xid)
+                return make_error(Errc::invalid_argument, "Vulkan needs an X11 or a Wayland surface");
+            if (!surface_ext_ || !in_.vkCreateXlibSurfaceKHR)
+                return make_error(Errc::unavailable, "the Vulkan loader has no VK_KHR_xlib_surface");
+            VkXlibSurfaceCreateInfoKHR ci{};
+            ci.sType = VK_STRUCTURE_TYPE_XLIB_SURFACE_CREATE_INFO_KHR;
+            ci.dpy = static_cast<Display*>(s.display);
+            ci.window = static_cast<Window>(s.xid);
+            r = in_.vkCreateXlibSurfaceKHR(instance_, &ci, nullptr, &surface_);
+            wayland_ = false;
+        }
 #endif
         if (r != VK_SUCCESS) return vk_error("vkCreate*SurfaceKHR", r);
         VkBool32 supported = VK_FALSE;
@@ -678,10 +700,18 @@ private:
             return std::any_of(exts.begin(), exts.end(), [&](const VkExtensionProperties& e) { return std::strcmp(e.extensionName, name) == 0; });
         };
         std::vector<const char*> enable;
-        if (has(VK_KHR_SURFACE_EXTENSION_NAME) && has(KT_VK_SURFACE_EXTENSION)) {
-            enable.push_back(VK_KHR_SURFACE_EXTENSION_NAME);
-            enable.push_back(KT_VK_SURFACE_EXTENSION);
-            surface_ext_ = true;
+        if (has(VK_KHR_SURFACE_EXTENSION_NAME)) {
+            if (has(KT_VK_SURFACE_EXTENSION)) {
+                enable.push_back(KT_VK_SURFACE_EXTENSION);
+                surface_ext_ = true;
+            }
+#ifdef KT_VK_SURFACE_EXTENSION_2
+            if (has(KT_VK_SURFACE_EXTENSION_2)) {
+                enable.push_back(KT_VK_SURFACE_EXTENSION_2);
+                surface_ext_2_ = true;
+            }
+#endif
+            if (surface_ext_ || surface_ext_2_) enable.push_back(VK_KHR_SURFACE_EXTENSION_NAME);
         }
         std::vector<const char*> layers;
         bool debug = false;
@@ -805,7 +835,7 @@ private:
         in_.vkEnumerateDeviceExtensionProperties(phys_, nullptr, &n, exts.data());
         std::vector<const char*> enable;
         for (const auto& e : exts) {
-            if (std::strcmp(e.extensionName, VK_KHR_SWAPCHAIN_EXTENSION_NAME) == 0 && surface_ext_) {
+            if (std::strcmp(e.extensionName, VK_KHR_SWAPCHAIN_EXTENSION_NAME) == 0 && (surface_ext_ || surface_ext_2_)) {
                 enable.push_back(VK_KHR_SWAPCHAIN_EXTENSION_NAME);
                 swapchain_ext_ = true;
             }
@@ -1187,6 +1217,21 @@ private:
         scratch_initialized_ = false;
     }
 
+    // FIFO (vsync, always there), except on Wayland: there FIFO waits in vkQueuePresentKHR for
+    // the compositor's frame callback, which never comes while the window is not shown (another
+    // workspace, minimized without xdg-shell 6's suspended state), and the whole UI thread hangs.
+    // MAILBOX never waits; the frame pacer keeps the rate at the output's refresh.
+    VkPresentModeKHR present_mode() const {
+        if (!wayland_) return VK_PRESENT_MODE_FIFO_KHR;
+        uint32_t n = 0;
+        in_.vkGetPhysicalDeviceSurfacePresentModesKHR(phys_, surface_, &n, nullptr);
+        std::vector<VkPresentModeKHR> modes(n);
+        in_.vkGetPhysicalDeviceSurfacePresentModesKHR(phys_, surface_, &n, modes.data());
+        for (VkPresentModeKHR want : {VK_PRESENT_MODE_MAILBOX_KHR, VK_PRESENT_MODE_IMMEDIATE_KHR})
+            if (std::find(modes.begin(), modes.end(), want) != modes.end()) return want;
+        return VK_PRESENT_MODE_FIFO_KHR;
+    }
+
     Result<void> create_swapchain() {
         wait_idle();
         VkSurfaceCapabilitiesKHR sc{};
@@ -1238,7 +1283,7 @@ private:
         ci.imageSharingMode = VK_SHARING_MODE_EXCLUSIVE;
         ci.preTransform = sc.currentTransform;
         ci.compositeAlpha = alpha;
-        ci.presentMode = VK_PRESENT_MODE_FIFO_KHR;   // vsync; always available
+        ci.presentMode = present_mode();
         ci.clipped = VK_TRUE;
         ci.oldSwapchain = old;
         VkSwapchainKHR fresh = VK_NULL_HANDLE;
@@ -1559,6 +1604,8 @@ private:
     VkInstance instance_ = VK_NULL_HANDLE;
     VkDebugUtilsMessengerEXT messenger_ = VK_NULL_HANDLE;
     bool surface_ext_ = false, swapchain_ext_ = false;
+    bool surface_ext_2_ = false;   // Linux: VK_KHR_wayland_surface (surface_ext_ is Xlib)
+    bool wayland_ = false;         // the attached surface is a wl_surface
     bool allow_cpu_ = false;
     VkPhysicalDevice phys_ = VK_NULL_HANDLE;
     VkPhysicalDeviceProperties props_{};

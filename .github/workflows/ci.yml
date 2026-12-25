@@ -3,8 +3,11 @@
 # ==============================================================================
 #
 # Builds keepterm with warnings as errors on Linux (gcc, clang), macOS and Windows and starts
-# the result: the version, a program on a PTY and, where fonts are present, a screen rendered
-# to PNG. The lint job checks that the committed icon files are what tools/gen_icon.py draws.
+# the result: the version, a program on a PTY, a screen rendered to PNG, and a window up to its
+# first frame (keepterm --start-check; on Linux under Xvfb and a headless weston, with the CPU
+# renderer and with Vulkan on lavapipe). On Linux no system header outside the C library's went
+# into the build (tools/check_header_deps.py). The lint job checks that the committed icon files
+# are what tools/gen_icon.py draws and that the vendored trees match third_party/MANIFEST.toml.
 # Release packages: release.yml.
 #
 # ==============================================================================
@@ -46,6 +49,9 @@ jobs:
       - name: Icon files match the generator
         run: python3 tools/gen_icon.py --check
 
+      - name: Vendored trees match third_party/MANIFEST.toml
+        run: python3 -B tools/check_third_party.py
+
   build-linux:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
@@ -66,7 +72,8 @@ jobs:
       - name: Install build tools
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq --no-install-recommends ninja-build fontconfig fonts-dejavu-core
+          sudo apt-get install -y -qq --no-install-recommends ninja-build fontconfig fonts-dejavu-core \
+            xvfb weston mesa-vulkan-drivers
 
       - name: Configure
         run: |
@@ -76,12 +83,26 @@ jobs:
       - name: Build
         run: cmake --build build --parallel
 
+      - name: Only the C library's system headers
+        run: python3 -B tools/check_header_deps.py build
+
       - name: Run
         run: |
           build/src/keepterm --version
           build/src/keepterm --pty-run -- sh -c 'echo pty-ok' | tr -d '\r' | grep -q pty-ok
           build/src/keepterm --pty-render "$RUNNER_TEMP/screen.png" --size 40x5 -- sh -c 'echo render-ok'
           test -s "$RUNNER_TEMP/screen.png"
+
+      - name: Start a window
+        env:
+          KT_REQUIRE_DISPLAY: x11,wayland
+          TMPDIR: ${{ runner.temp }}
+        run: |
+          for ws in x11 wayland; do
+            python3 -B tools/start_check.py build/src/keepterm --ws $ws
+            python3 -B tools/start_check.py build/src/keepterm --ws $ws --renderer vulkan --allow-software-adapter \
+              --expect-renderer vulkan
+          done
 
   build-macos:
     runs-on: macos-15
@@ -105,6 +126,7 @@ jobs:
           build/src/keepterm --pty-run -- sh -c 'echo pty-ok' | tr -d '\r' | grep -q pty-ok
           build/src/keepterm --pty-render "$RUNNER_TEMP/screen.png" --size 40x5 -- sh -c 'echo render-ok'
           test -s "$RUNNER_TEMP/screen.png"
+          build/src/keepterm --start-check
 
   build-windows:
     runs-on: windows-2022
@@ -133,3 +155,4 @@ jobs:
         run: |
           build/src/keepterm.exe --version
           build/src/keepterm.exe --pty-run -- cmd /c echo pty-ok | tr -d '\r' | grep -q pty-ok
+          build/src/keepterm.exe --start-check

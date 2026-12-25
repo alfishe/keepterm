@@ -9,7 +9,10 @@ namespace kt::platform {
 // Wayland. Physical pixels = DIP * IWindow::scale().
 struct DipPoint { float x = 0, y = 0; };
 struct DipRect  { float x = 0, y = 0, w = 0, h = 0; };
-struct DipSize  { float w = 0, h = 0; };
+struct DipSize  {
+    float w = 0, h = 0;
+    bool operator==(const DipSize&) const = default;
+};
 struct PxSize   {
     int32_t w = 0, h = 0;
     bool operator==(const PxSize&) const = default;

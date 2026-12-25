@@ -79,8 +79,14 @@ public:
     virtual void minimize() = 0;
     virtual void toggle_maximize() = 0;
     virtual void set_cursor(CursorShape) = 0;
-    // Custom title bar hit-testing. Stored; used once the toolkit draws the frame.
+    // Custom title bar hit-testing: the borderless quick terminal, and every window with
+    // client_decorations().
     virtual void set_hit_test(std::function<HitArea(DipPoint)>) = 0;
+
+    // True when the window system draws no frame around the window (Wayland without
+    // xdg-decoration, i.e. GNOME): the toolkit's title bar then carries the window buttons, and
+    // the hit test (set_hit_test) moves and resizes the window from its caption and edges.
+    virtual bool client_decorations() const { return false; }
 
     virtual float   scale() const = 0;            // physical px per DIP: 1.0, 1.25, 1.5, 2.0 ...
     virtual PxSize  client_size_px() const = 0;

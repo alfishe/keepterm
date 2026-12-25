@@ -59,8 +59,8 @@ private:
 
 // Window presenter for a platform surface: DIB section + BitBlt on Win32
 // (window_presenter_win.cpp), IOSurfaces in the surface CALayer on Cocoa
-// (window_presenter_macos.mm), MIT-SHM / XPutImage on X11 (window_presenter_x11_linux.cpp).
-// Wayland (wl_shm) returns Errc::not_supported until the Wayland backend exists.
+// (window_presenter_macos.mm), MIT-SHM / XPutImage on X11 (window_presenter_x11_linux.cpp),
+// wl_shm buffers on Wayland (window_presenter_wayland_linux.cpp).
 Result<std::unique_ptr<ISoftwarePresenter>> create_window_presenter(const platform::NativeSurface&);
 
 }  // namespace kt::render::sw

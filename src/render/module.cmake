@@ -43,10 +43,12 @@ elseif(APPLE)
     target_link_libraries(kt_render PRIVATE "-framework Foundation" "-framework QuartzCore" "-framework IOSurface" "-framework CoreGraphics"
         "-weak_framework Metal")
 else()
-    # libX11 and libXext are dlopen'ed: only their vendored headers are used here.
+    # libX11, libXext and libwayland are dlopen'ed: only their vendored headers are used here
+    # (kt_wayland, from platform_gui/module.cmake, carries the libwayland table).
     target_sources(kt_render PRIVATE
         ${CMAKE_CURRENT_LIST_DIR}/software/window_presenter_linux.cpp
         ${CMAKE_CURRENT_LIST_DIR}/software/window_presenter_x11_linux.cpp
+        ${CMAKE_CURRENT_LIST_DIR}/software/window_presenter_wayland_linux.cpp
         ${CMAKE_CURRENT_LIST_DIR}/backend_factory_linux.cpp
         ${CMAKE_CURRENT_LIST_DIR}/vulkan/vulkan_backend.cpp)
     target_include_directories(kt_render SYSTEM PRIVATE
@@ -54,7 +56,7 @@ else()
         ${PROJECT_SOURCE_DIR}/third_party/libx11-headers/include
         ${PROJECT_SOURCE_DIR}/third_party/libxext-headers/include
         ${PROJECT_SOURCE_DIR}/third_party/xorgproto-headers/include)
-    target_link_libraries(kt_render PRIVATE ${CMAKE_DL_LIBS})
+    target_link_libraries(kt_render PRIVATE ${CMAKE_DL_LIBS} kt_wayland)
 endif()
 
 # The probe child (`keepterm --probe-renderer`): kt_render plus a hidden window

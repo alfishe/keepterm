@@ -95,6 +95,51 @@ linked = false      # headers only
 # COPYING-x11proto and COPYING-xextproto are the release's per-protocol license files.
 notes = "Include path of kt_platform_gui and kt_render on Linux."
 
+[wayland-headers]
+version = "1.22.0"
+license = "MIT"
+license_file = "wayland-headers/COPYING"
+url = "https://gitlab.freedesktop.org/wayland/wayland/-/releases/1.22.0/downloads/wayland-1.22.0.tar.xz"
+sha256 = "1540af1ea698a471c2d8e9d288332c7e0fd360c8f1d12936ebb7e7cbc2425842"
+path = "wayland-headers"
+tree_sha256 = "c4af5f9fe9662caa914ce3347f3d89de3d7d182ed810d045453b7d13509890b2"
+linked = false      # headers only; libwayland-client.so.0 and libwayland-cursor.so.0 are dlopen'ed
+# Kept: src/{wayland-client-core.h,wayland-client.h,wayland-util.h} and cursor/wayland-cursor.h
+# unchanged; include/wayland-version.h is src/wayland-version.h.in with the release's version
+# filled in, as its build does.
+notes = "Include path of kt_wayland (src/platform_gui), the Wayland window system and the wl_shm presenter."
+
+[wayland-protocols]
+version = "1.45"
+license = "MIT"
+license_file = "wayland-protocols/COPYING"
+url = "https://gitlab.freedesktop.org/wayland/wayland-protocols/-/releases/1.45/downloads/wayland-protocols-1.45.tar.xz"
+sha256 = "4d2b2a9e3e099d017dc8107bf1c334d27bb87d9e4aff19a0c8d856d17cd41ef0"
+path = "wayland-protocols"
+tree_sha256 = "055f63afe4274f7dfc21de8bd3493eaee0afadd33637be16326f9a7157af1efe"
+linked = true       # the generated wl_interface tables are compiled into keepterm
+# Kept: xml/ holds the protocols unchanged: wayland.xml from the wayland 1.22.0 release
+# (protocol/), the others from this release (xdg-shell, viewporter, tablet-v2 from stable/;
+# fractional-scale-v1, cursor-shape-v1, xdg-activation-v1 from staging/;
+# xdg-decoration-unstable-v1, primary-selection-unstable-v1, text-input-unstable-v3 from
+# unstable/). generated/ is the output of wayland-scanner 1.22.0 for each file:
+# `client-header` (<name>-client-protocol.h) and `private-code` (<name>-protocol.c).
+# tools/gen_wayland_protocols.sh regenerates it. Each XML carries its own MIT copyright.
+notes = "Built by src/platform_gui/module.cmake (target kt_wayland)."
+
+[libxkbcommon-headers]
+version = "1.6.0"
+license = "MIT"
+license_file = "libxkbcommon-headers/LICENSE"
+url = "https://xkbcommon.org/download/libxkbcommon-1.6.0.tar.xz"
+sha256 = "0edc14eccdd391514458bc5f5a4b99863ed2d651e4dd761a90abf4f46ef99c2b"
+path = "libxkbcommon-headers"
+tree_sha256 = "40dc0ce4abc9ca1a660f8e054c5c480cf93f87b7156515edb7c50a3cf0f6f4c1"
+linked = false      # headers only; libxkbcommon.so.0 is dlopen'ed at run time
+# Kept: include/xkbcommon/{xkbcommon.h,xkbcommon-compat.h,xkbcommon-compose.h,xkbcommon-keysyms.h,
+# xkbcommon-names.h}, unchanged (xkbcommon.h includes xkbcommon-compat.h).
+notes = "Include path of kt_platform_gui on Linux (Wayland keyboard)."
+
 [tomlplusplus]
 version = "3.4.0"
 license = "MIT"
@@ -116,10 +161,11 @@ license_file = "vulkan-headers/LICENSE.md"
 url = "https://github.com/KhronosGroup/Vulkan-Headers/archive/refs/tags/v1.4.341.tar.gz"
 sha256 = "8876aad926b2e72bdefddc34885472d5332e2d20aa3ed57313466f0bc982cf3f"
 path = "vulkan-headers"
-tree_sha256 = "ac6accc0c5bf4b95543c289f4c6233a73fbe05380542b24b7fd78057ef6ac008"
+tree_sha256 = "7af943e80d04230ba048ad246bc76650cee6b37b57497bb85166c26afa078edd"
 linked = false      # headers only; libvulkan.so.1 / vulkan-1.dll are loaded at run time
 # Kept: LICENSE.md, LICENSES/{Apache-2.0,MIT}.txt, include/vulkan/{vk_platform.h,vulkan_core.h,
-# vulkan_win32.h,vulkan_xlib.h} and include/vk_video/*.h (included by vulkan_core.h), unchanged.
+# vulkan_win32.h,vulkan_xlib.h,vulkan_wayland.h} and include/vk_video/*.h (included by
+# vulkan_core.h), unchanged.
 notes = "Include path of kt_render (Vulkan backend, built with VK_NO_PROTOTYPES)."
 
 [zstd]
@@ -188,10 +234,10 @@ license_file = "lzma-sdk/lzma-sdk.txt"
 url = "https://github.com/ip7z/7zip/releases/download/26.06/lzma2606.7z"
 sha256 = "1d9da340870b12712e9068be178a4436fbad785486b62aed6e2aa88ea1e3bb65"
 path = "lzma-sdk"
-tree_sha256 = "a272fb2d03879385a58d20d58103ca8b6639bac5566ce8413a3c1d96d5225c11"
+tree_sha256 = "eeaae2e4d7606f0315957ec89a7ccab5b111acf0a7b7f8ccf7f0c538205f4873"
 linked = false
 # Kept: C/ files of the raw LZMA encoder and decoder (LzmaEnc, LzmaDec, LzFind, LzFindOpt,
-# CpuArch and their headers), built single-threaded (Z7_ST). Optional codec of the history
+# CpuArch and their headers), unchanged, upstream line endings (CRLF); built single-threaded (Z7_ST). Optional codec of the history
 # store, CMake option KT_STORE_LZMA (OFF): bench and evaluation only until
 # a measurement on real data decides. linked = true if it is ever turned on by default.
 notes = "Built by src/store/module.cmake (target kt_lzma) when KT_STORE_LZMA=ON."
@@ -227,14 +273,18 @@ license_file = "openconsole/LICENSE"
 url = "https://github.com/microsoft/terminal/archive/refs/tags/v1.25.3521.0.tar.gz"
 sha256 = "15b4105e5ea2fc3db886a198fae683332b0dc2cf2d7b7a03d76fe8bf331c341b"
 path = "openconsole"
-tree_sha256 = "6e37831ad01d14e81dc4cf825065033fc81e31f6c874dfe14dbc488ea01dd2f8"
+tree_sha256 = "b45afb92b639c3251d27005c1b7de9172c0a015a52bb8c8056ffc273fe169a5a"
 linked = true
 # Kept: the sources and headers OpenConsole.exe (src/host/exe/Host.EXE.vcxproj and the
 # projects it references, plus src/audio/midi) compiles, as listed by the compiler's dependency
 # output; src/features.xml with tools/Generate-FeatureStagingHeader.ps1 and its schema (feature flags),
 # the handoff IDL files, the atlas shaders, LICENSE and NOTICE.md. Upstream line endings (CRLF).
-# Patched: src/server/Entrypoints.cpp, patches/0001-client-report.patch (the self-launched client's
-# handle goes to the session host).
+# Patched (patches/ re-applies each on an upstream update): src/server/Entrypoints.cpp,
+# 0001-client-report.patch (the self-launched client's handle goes to the session host);
+# src/interactivity/win32/Window.cpp, 0002-headless-no-window-renderer.patch (keepterm-conhost runs
+# headless only: no window renderer); src/buffer/out/Row.cpp and src/server/ApiDispatchers.cpp,
+# 0003-clang-cl.patch (clang-cl builds), which also restores three chromium numerics headers
+# (oss/chromium/base/numerics/*_impl.h) dropped when the tree was vendored.
 # Not used: Windows Terminal itself, conpty.dll (winconpty), tests, ICU (the code's regex search
 # and URL detection call Windows' icu.dll, from 1903 only; src/ext/win/openconsole/icu_stub.cpp
 # answers U_UNSUPPORTED_ERROR).

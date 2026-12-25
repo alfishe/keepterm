@@ -7,6 +7,8 @@
 #include "base/log.h"
 #include "text/font.h"
 #include "text/font_source.h"
+#include "ui/widgets.h"
+#include "ui/window_frame.h"
 #include "view/terminal/atlas_textures.h"
 
 namespace kt::app {
@@ -48,6 +50,24 @@ Result<void> UiWindowHost::init() {
     auto w = p_.create_window(wd, *this);
     if (!w) return Unexpected(w.error());
     win_ = std::move(*w);
+    // No frame from the window system (Wayland on GNOME): the root gets a title bar with the
+    // window buttons, which moves the window; the edges resize it.
+    csd_ = win_->client_decorations();
+    if (csd_) {
+        win_->set_hit_test([this](platform::DipPoint pt) {
+            if (!win_) return platform::HitArea::client;
+            const ui::Vec2 u{pt.x / zoom_, pt.y / zoom_};
+            bool caption = false;
+            if (csd_bar_) {
+                const ui::Rect b = csd_bar_->bounds_in_window();
+                caption = b.contains(u) && csd_bar_->is_caption(ui::Vec2{u.x - b.x, u.y - b.y});
+            }
+            ui::FrameHitOptions o;
+            const platform::WindowPlacement pl = win_->placement();
+            o.resizable = !pl.maximized && !pl.fullscreen;
+            return ui::frame_hit(pt, win_->client_size(), caption, o);
+        });
+    }
     scale_ = win_->scale();
     zoom_ = std::clamp(spec_.zoom, UiWindowHost::kZoomMin, UiWindowHost::kZoomMax);
     px_ = win_->client_size_px();
@@ -77,7 +97,8 @@ Result<void> UiWindowHost::init() {
         if (win_) win_->set_ime_cursor_rect(platform::DipRect{rc.x * zoom_, rc.y * zoom_, rc.w * zoom_, rc.h * zoom_});
     };
     uiw_->set_cursor = [this](platform::CursorShape s) {
-        if (win_) win_->set_cursor(s);
+        ui_cursor_ = s;
+        if (win_ && !edge_cursor_) win_->set_cursor(s);
     };
     uiw_->keymap = [this](const ui::KeyEvent& k) { return spec_.keymap && spec_.keymap(k); };
     uiw_->timer_changed = [this](ui::TimePoint at) { arm_timer(at); };
@@ -100,6 +121,24 @@ UiWindowHost::~UiWindowHost() {
 }
 
 void UiWindowHost::set_root(std::unique_ptr<ui::Widget> root) {
+    csd_bar_ = nullptr;
+    if (csd_ && root) {
+        auto frame = ui::column("csd_frame");
+        auto bar = std::make_unique<ui::CsdBar>(std::string(spec_.title.begin(), spec_.title.end()), [this](ui::WindowAction a) {
+            if (!win_) return;
+            switch (a) {
+                case ui::WindowAction::minimize: win_->minimize(); break;
+                case ui::WindowAction::maximize: win_->toggle_maximize(); break;
+                case ui::WindowAction::close: close(); break;
+            }
+        });
+        csd_bar_ = bar.get();
+        frame->add(std::move(bar));
+        root->style().grow = 1;
+        root->style().min_h = 0;
+        frame->add(std::move(root));
+        root = std::move(frame);
+    }
     uiw_->set_root(std::move(root));
     full_next_ = true;
     request_frame();
@@ -298,6 +337,20 @@ void UiWindowHost::on_composition(const platform::Composition& c) {
 // Pointer positions come in DIPs; the widgets are laid out in DIPs / zoom.
 void UiWindowHost::on_mouse(const platform::MouseEvent& m) {
     if (!uiw_) return;
+    // A client-side frame's edges show a resize cursor.
+    if (csd_ && win_ && m.type == platform::MouseEvent::Type::move) {
+        ui::FrameHitOptions o;
+        const platform::WindowPlacement pl = win_->placement();
+        o.resizable = !pl.maximized && !pl.fullscreen;
+        const platform::CursorShape c = ui::frame_cursor(ui::frame_hit(m.pos, win_->client_size(), false, o));
+        if (c != platform::CursorShape::arrow) {
+            edge_cursor_ = true;
+            win_->set_cursor(c);
+        } else if (edge_cursor_) {
+            edge_cursor_ = false;
+            win_->set_cursor(ui_cursor_);
+        }
+    }
     platform::MouseEvent z = m;
     z.pos = {m.pos.x / zoom_, m.pos.y / zoom_};
     uiw_->on_mouse(z);

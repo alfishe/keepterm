@@ -16,6 +16,7 @@ struct NativeSurface {
     void*    handle  = nullptr;   // HWND (child), NSView*, wl_surface*
     uint64_t xid     = 0;         // X11 Window (the render child)
     void*    layer   = nullptr;   // CAMetalLayer* / CALayer* on macOS (owned by the view)
+    void*    shm     = nullptr;   // wl_shm* on Wayland (the software presenter's buffers)
 };
 
 struct SurfaceRequest {

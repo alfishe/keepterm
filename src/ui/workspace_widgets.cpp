@@ -1623,6 +1623,12 @@ TitleBar::TitleBar(MainView& mv) : Widget("titlebar"), mv_(mv) {
     indicator_ = &emplace<ResourceIndicator>(mv);
     indicator_->style().margin.l = 12;
     add(spacer());
+    if (mv.options().window_buttons) {
+        style().padding.r = 6;
+        add(window_buttons([this](WindowAction a) {
+            if (mv_.hooks().window_action) mv_.hooks().window_action(a);
+        }));
+    }
 }
 
 void TitleBar::update(const WorkspaceSnapshot& s) {

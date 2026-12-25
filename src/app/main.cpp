@@ -1,7 +1,7 @@
 // keepterm entry point: one executable, several roles.
 //
 //   keepterm [--gui] [--local | --attach ID | --restore ID] [--font-size PT] [--config FILE]
-//            [--set KEY=VALUE]... [--renderer NAME] [--allow-software-adapter] [--verbose]
+//            [--set KEY=VALUE]... [--renderer NAME] [--allow-software-adapter] [--ws x11|wayland] [--verbose]
 //            [-- <program> [args...]]
 //       The terminal window (app/gui_app.h). Its flags may come first; `--config` alone is the
 //       config CLI, so a window with --config starts with --gui or another window flag.
@@ -156,7 +156,7 @@ int usage(FILE* out = stderr) {
 // The GUI role starts with one of its own flags (`--config` alone is the config CLI).
 bool is_gui_flag(std::string_view a) {
     for (std::string_view f : {"--gui", "--font-size", "--", "--local", "--clean", "--attach", "--restore", "--set", "--renderer",
-                               "--allow-software-adapter", "--verbose", "--after-pid"}) {
+                               "--allow-software-adapter", "--ws", "--verbose", "--after-pid", "--start-check"}) {
         if (a == f) return true;
     }
     return false;

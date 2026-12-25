@@ -9,6 +9,7 @@
 #include <string>
 #include <vector>
 
+#include "ui/window_frame.h"
 #include "ui/resource_panel.h"
 #include "ui/widgets.h"
 #include "ui/workspace_view.h"
@@ -342,6 +343,9 @@ struct MainViewOptions {
     bool mac_titlebar = false;     // reserve the traffic lights' space (full-size content view)
     bool in_window_menu = false;   // a menu button in the title bar (Windows, Linux)
     bool show_status = true;
+    // Client-side decorations (IWindow::client_decorations): minimize, maximize and close at
+    // the right of the title bar.
+    bool window_buttons = false;
 };
 
 struct MainViewHooks {
@@ -349,6 +353,7 @@ struct MainViewHooks {
     std::function<void(Rect anchor)> app_menu;          // the in-window menu button
     std::function<void()> search_history;               // the magnifier button: the palette on the history
     std::function<void(Vec2 window_pos, int clicks)> caption_press;   // window drag / zoom
+    std::function<void(WindowAction)> window_action;                  // the title bar's window buttons
     std::function<void(PaneKey)> pane_focused;          // keyboard focus moved to a pane
     // Opens the resource popover for a scope, anchored to a window rect (above: status bar).
     std::function<void(ResourceScope, Rect anchor, bool above)> show_resources;

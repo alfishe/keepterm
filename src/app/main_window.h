@@ -27,6 +27,10 @@ struct MainWindowOptions {
     // and its sessions keep running, detached.
     bool clean = false;
     std::vector<std::string> program;   // `-- program args`: the first pane runs it (local mode)
+    // --start-check: the start of a window as a user's (window system, fonts, renderer, the
+    // shell's PTY) up to the first frame on screen, then a report on stdout and exit 0; exit 1
+    // when the window cannot start or shows no frame in time. Local mode: nothing is saved.
+    bool start_check = false;
 };
 
 // Runs the window until it closes. Returns the process exit code (127 when setup failed).

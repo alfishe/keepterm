@@ -69,6 +69,8 @@
 #include "ui/find_bar.h"
 #include "ui/resource_panel.h"
 #include "ui/tab_switcher.h"
+#include "ui/window_frame.h"
+#include "platform_gui/wayland_logic.h"
 #include "app/tab_switch.h"
 #include "view/terminal/text_ops.h"
 #include "ui/text_service.h"
@@ -621,6 +623,8 @@ struct AppCore {
     MainWindow* menu_owner = nullptr;   // macOS: the window the menu bar acts on
     bool quitting = false;              // quit or exit: the last closed window ends the loop
     int exit_code = 0;
+    const std::chrono::steady_clock::time_point started = std::chrono::steady_clock::now();
+    bool start_checked = false;         // --start-check: the first frame was presented
     // The quick terminal: one panel, made on first use, hidden and shown again.
     std::unique_ptr<MainWindow> quick;
     bool quick_shown = false;
@@ -829,21 +833,11 @@ public:
         if (uiw_) uiw_->on_composition(c);
     }
     void on_mouse(const platform::MouseEvent& m) override {
-        // The panel's edges show a resize cursor (Windows sets it itself: they are non-client).
-        if (quick_ && win_ && m.type == platform::MouseEvent::Type::move) {
-            using platform::CursorShape, platform::HitArea;
-            CursorShape c = CursorShape::arrow;
-            switch (quick_hit(m.pos)) {
-                case HitArea::resize_e: c = CursorShape::frame_e; break;
-                case HitArea::resize_w: c = CursorShape::frame_w; break;
-                case HitArea::resize_n: c = CursorShape::frame_n; break;
-                case HitArea::resize_s: c = CursorShape::frame_s; break;
-                case HitArea::resize_ne: c = CursorShape::frame_ne; break;
-                case HitArea::resize_sw: c = CursorShape::frame_sw; break;
-                case HitArea::resize_nw: c = CursorShape::frame_nw; break;
-                case HitArea::resize_se: c = CursorShape::frame_se; break;
-                default: break;
-            }
+        // The panel's edges, and a client-side frame's, show a resize cursor (Windows sets it
+        // itself: they are non-client).
+        if ((quick_ || csd_) && win_ && m.type == platform::MouseEvent::Type::move) {
+            using platform::CursorShape;
+            const CursorShape c = ui::frame_cursor(frame_hit(m.pos));
             if (c != CursorShape::arrow) {
                 edge_cursor_ = true;
                 win_->set_cursor(c);
@@ -2762,6 +2756,10 @@ public:
             // The same window options: the next GUI starts as this one did.
             if (opts_.gui.verbose) args.emplace_back("--verbose");
             if (opts_.gui.allow_software_adapter) args.emplace_back("--allow-software-adapter");
+            if (!opts_.gui.ws.empty()) {
+                args.emplace_back("--ws");
+                args.push_back(opts_.gui.ws);
+            }
             if (!opts_.gui.renderer.empty()) {
                 args.emplace_back("--renderer");
                 args.push_back(opts_.gui.renderer);
@@ -4454,7 +4452,10 @@ private:
         auto w = p_.create_window(wd, *this);
         if (!w) return fail("window", w.error());
         win_ = std::move(*w);
-        if (quick_) win_->set_hit_test([this](platform::DipPoint pt) { return quick_hit(pt); });
+        // Client-side decorations (Wayland on GNOME): the title bar moves the window and its edges
+        // resize it, as the quick terminal's.
+        csd_ = !quick_ && win_->client_decorations();
+        if (quick_ || csd_) win_->set_hit_test([this](platform::DipPoint pt) { return frame_hit(pt); });
         scale_ = win_->scale();
         env_.scale = scale_;
         if (!load_font()) return false;
@@ -4573,23 +4574,18 @@ private:
         return std::make_pair(*a, platform::DipRect{std::round(out.x), std::round(out.y), std::round(out.w), std::round(out.h)});
     }
 
-    // Where a press on the borderless panel moves or resizes it: the title bar's
-    // empty space and a 6 DIP band at the top move it; the other edges and the corners resize it.
-    platform::HitArea quick_hit(platform::DipPoint p) const {
-        using platform::HitArea;
-        if (!win_) return HitArea::client;
-        const platform::DipSize s = win_->client_size();
-        constexpr float band = 6.0f, corner = 12.0f;
-        const bool left = p.x < band, right = p.x >= s.w - band, bottom = p.y >= s.h - band, top = p.y < band;
-        if (bottom && p.x < corner) return HitArea::resize_sw;
-        if (bottom && p.x >= s.w - corner) return HitArea::resize_se;
-        if (top && p.x < corner) return HitArea::resize_nw;
-        if (top && p.x >= s.w - corner) return HitArea::resize_ne;
-        if (left) return HitArea::resize_w;
-        if (right) return HitArea::resize_e;
-        if (bottom) return HitArea::resize_s;
-        if (top || (mv_ && mv_->is_caption(ui::Vec2{p.x, p.y}))) return HitArea::caption;
-        return HitArea::client;
+    // Where a press on a frameless window moves or resizes it: the title bar's empty space
+    // moves it, a 6 DIP band along the edges resizes it. The quick terminal's top band moves it
+    // too; a maximized or fullscreen window's edges are content.
+    platform::HitArea frame_hit(platform::DipPoint p) const {
+        if (!win_) return platform::HitArea::client;
+        ui::FrameHitOptions o;
+        o.top_moves = quick_;
+        if (!quick_) {
+            const platform::WindowPlacement pl = win_->placement();
+            o.resizable = !pl.maximized && !pl.fullscreen;
+        }
+        return ui::frame_hit(p, win_->client_size(), mv_ && mv_->is_caption(ui::Vec2{p.x, p.y}), o);
     }
 
     bool start_workspace(bool first) {
@@ -4684,6 +4680,7 @@ private:
         mo.mac_titlebar = kMac && custom_titlebar;
         mo.in_window_menu = !kMac;
         mo.show_status = true;
+        mo.window_buttons = csd_;
         ui::MainViewHooks hooks;
         hooks.terminal = [this](ui::PaneKey k) -> ui::ITerminalSurface* {
             auto it = panes_.find(k);
@@ -4699,6 +4696,14 @@ private:
             (void)this;   // the window is moved by the platform elsewhere
             (void)clicks;
 #endif
+        };
+        hooks.window_action = [this](ui::WindowAction a) {
+            if (!win_) return;
+            switch (a) {
+                case ui::WindowAction::minimize: win_->minimize(); break;
+                case ui::WindowAction::maximize: win_->toggle_maximize(); break;
+                case ui::WindowAction::close: on_close_requested(); break;   // as the window system's close
+            }
         };
         hooks.show_resources = [this](ui::ResourceScope sc, ui::Rect anchor, bool above) { show_resources(sc, anchor, above); };
         hooks.pane_menu_items = [this](ui::PaneKey k, bool full) { return pane_menu_items(k, full); };
@@ -5979,12 +5984,31 @@ private:
             return;
         }
         r_->submit(dl);
-        if (auto e = r_->end_frame(); !e) fail("render", e.error());
-        if (auto pr = r_->present(); !pr) fail("present", pr.error());
+        bool shown = true;
+        if (auto e = r_->end_frame(); !e) shown = fail("render", e.error());
+        if (auto pr = r_->present(); !pr) shown = fail("present", pr.error());
         full_next_ = false;
+        if (shown && opts_.start_check && !core_.start_checked) finish_start_check();
         const auto us = std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - t0).count();
         if (opts_.gui.verbose && us > 8000) log::info("ui", "slow frame: " + std::to_string(us) + " us");
         if (uiw_->needs_frame()) win_->request_frame();
+    }
+
+    // --start-check: the first frame is on screen. The report, then the loop ends.
+    void finish_start_check() {
+        core_.start_checked = true;
+        const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - core_.started).count();
+        const platform::DipSize dip = win_->client_size();
+        std::printf("window system: %s\n", std::string(platform::detail::window_system_name(p_.info().ws)).c_str());
+        std::printf("decorations: %s\n", csd_ ? "client-side (keepterm's title bar)" : "the window system's");
+        std::printf("renderer: %s (%s)\n", render::backend_name(r_->active()), r_->caps().adapter_name.c_str());
+        std::printf("window: %.0fx%.0f DIP, %dx%d px, scale %.2f\n", static_cast<double>(dip.w), static_cast<double>(dip.h), px_.w,
+                    px_.h, static_cast<double>(scale_));
+        std::printf("panes: %zu\n", panes_.size());
+        std::printf("first frame: %lld ms after start\n", static_cast<long long>(ms));
+        std::printf("start check: ok\n");
+        std::fflush(stdout);
+        p_.loop().quit(0);
     }
 
     platform::IPlatform& p_;
@@ -5996,6 +6020,7 @@ private:
     platform::CursorShape ui_cursor_ = platform::CursorShape::arrow;   // what the toolkit asked for
     bool moving_ = false;        // the user moves or sizes the window
     std::uint64_t frame_gen_ = 0;   // the last scheduled frame record (schedule_frame_record)
+    bool csd_ = false;   // the toolkit draws the frame (IWindow::client_decorations)
     bool edge_cursor_ = false;                                          // a panel edge's resize cursor is up                        // the quick terminal panel
     PaneEnv env_;
     float default_pt_ = 12.0f;                                // font.size (or --font-size)
@@ -6344,9 +6369,23 @@ bool check_start_fonts(const config::Config& cfg, std::FILE* out) {
 }
 
 int run_main_window(platform::IPlatform& p, MainWindowOptions opts) {
+    const bool check = opts.start_check;
     AppCore core(p, std::move(opts));
     if (!core.open(std::nullopt)) return 127;
-    return p.loop().run();
+    if (check) {
+        // A window that never shows a frame (no configure from the compositor, a present that
+        // blocks, a renderer that keeps failing) fails the check instead of hanging it.
+        constexpr auto kLimit = std::chrono::seconds(30);
+        p.loop().add_timer(platform::Clock::now() + kLimit, [&core, &p] {
+            if (core.start_checked) return;
+            std::fprintf(stderr, "keepterm: start check: no frame was shown within 30 s\n");
+            if (!start_errors().empty()) std::fprintf(stderr, "%s", start_errors().c_str());
+            p.loop().quit(1);
+        });
+    }
+    const int rc = p.loop().run();
+    if (check && !core.start_checked && rc == 0) return 1;   // the window closed before its first frame
+    return rc;
 }
 
 }  // namespace kt::app

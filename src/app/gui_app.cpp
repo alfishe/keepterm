@@ -9,6 +9,7 @@
 #include "app/main_window.h"
 #include "base/log.h"
 #include "session/os.h"
+#include "platform_gui/wayland_logic.h"
 #include "render/render_select.h"
 
 #ifdef _WIN32
@@ -47,7 +48,8 @@ void report_start_failure(const std::string& why) {
 
 const char* gui_usage() {
     return "usage: keepterm [--gui] [--local | --clean] [--font-size PT] [--config FILE] [--set KEY=VALUE]...\n"
-           "                [--renderer NAME] [--allow-software-adapter] [--verbose] [-- <program> [args...]]\n";
+           "                [--renderer NAME] [--allow-software-adapter] [--ws x11|wayland] [--verbose]\n"
+           "                [--start-check] [-- <program> [args...]]\n";
 }
 
 int font_check(int argc, char** argv, int i) {
@@ -90,6 +92,10 @@ int gui_main(int argc, char** argv, int i) {
             if (opts.gui.renderer != "auto" && !render::parse_backend(opts.gui.renderer)) return usage();
         } else if (a == "--allow-software-adapter") {
             opts.gui.allow_software_adapter = true;
+        } else if (a == "--ws" && i + 1 < argc) {
+            // Linux: the window system, instead of Wayland first, then X11.
+            opts.gui.ws = argv[++i];
+            if (!platform::detail::parse_window_system(opts.gui.ws)) return usage();
         } else if (a == "--verbose") {
             opts.gui.verbose = true;
         } else if (a == "--after-pid" && i + 1 < argc) {
@@ -108,6 +114,8 @@ int gui_main(int argc, char** argv, int i) {
             opts.local = true;
         } else if (a == "--clean") {
             opts.clean = true;
+        } else if (a == "--start-check") {
+            opts.start_check = true;
         } else if ((a == "--attach" || a == "--restore") && i + 1 < argc) {
             // Old single-pane window files: the workspace imports their panes at start.
             ++i;
@@ -119,13 +127,31 @@ int gui_main(int argc, char** argv, int i) {
 #ifndef KT_HAVE_SESSIONS
     opts.local = true;
 #endif
+    if (opts.start_check) {
+        // The user's workspace, sessions and running keepterm stay untouched: local panes,
+        // nothing saved, no control endpoint.
+        opts.local = true;
+        opts.clean = false;
+        if (!check_start_fonts(config::Config::load(opts.gui.load_options()), stdout)) {
+            std::fprintf(stderr, "keepterm: start check: the fonts cannot be loaded\n");
+            return 1;
+        }
+    }
     if (opts.gui.verbose) log::set_level(log::Level::info);
-    auto p = platform::create_platform();
+    platform::PlatformOptions po;
+    if (!opts.gui.ws.empty()) po.force_ws = platform::detail::parse_window_system(opts.gui.ws);
+    auto p = platform::create_platform(po);
     if (!p) {
-        std::fprintf(stderr, "keepterm: no display: %s\n", p.error().what.c_str());
+        std::fprintf(stderr, "keepterm: cannot open a window: %s\n", p.error().what.c_str());
+        if (!opts.start_check) report_start_failure(p.error().what);
         return 1;
     }
+    const bool check = opts.start_check;
     const int rc = run_main_window(**p, std::move(opts));
+    if (check) {
+        if (rc != 0) std::fprintf(stderr, "keepterm: start check failed%s\n", rc == 127 ? ": the window could not start" : "");
+        return rc == 0 ? 0 : 1;
+    }
     if (rc == 127) report_start_failure(last_start_error());
     return rc;
 }

@@ -20,8 +20,10 @@
 #
 # Every binary is stripped and needs nothing beyond the OS: the C and C++ runtimes are
 # static except glibc on Linux, which is the oldest one the packages support (built in
-# manylinux_2_28: glibc 2.28, RHEL 8 / Debian 10 / Ubuntu 18.10 and newer). X11, fontconfig,
-# D-Bus and Vulkan are opened at run time. cmake/VerifyPackage.cmake checks each package.
+# manylinux_2_28: glibc 2.28, RHEL 8 / Debian 10 / Ubuntu 18.10 and newer). X11, Wayland,
+# xkbcommon, fontconfig, D-Bus and Vulkan are opened at run time. cmake/VerifyPackage.cmake checks
+# each package; `keepterm --start-check` starts a window from it on every platform (Linux: under
+# X11 and Wayland in clean systems, tools/start_check.py) before anything is published.
 #
 # Signing: none yet. The macOS bundle is signed ad hoc.
 #
@@ -151,8 +153,9 @@ jobs:
           compression-level: 0
 
   # The packages in clean systems: the oldest glibc the packages support and newer ones.
-  # Headless: the version, the fonts a window starts with, a program on a PTY, a screen rendered
-  # to PNG (fonts, renderer).
+  # The version, the fonts a window starts with, a program on a PTY, a screen rendered to PNG,
+  # and a window started from the package up to its first frame (keepterm --start-check) under
+  # an Xvfb, under a headless weston (libwayland 1.20+), and with Vulkan (lavapipe) on both.
   verify-linux:
     needs: [metadata, build-linux]
     runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
@@ -164,27 +167,37 @@ jobs:
           - image: 'almalinux:8'     # glibc 2.28
             package: tar.gz
             arch: x86_64
+            wayland: false           # no weston in the base repositories
           - image: 'ubuntu:20.04'
             package: deb
             arch: x86_64
+            wayland: false           # libwayland 1.18: keepterm uses X11 there
           - image: 'debian:12'
             package: deb
             arch: x86_64
+            wayland: true
           - image: 'ubuntu:24.04'
             package: deb
             arch: x86_64
+            wayland: true
+            vulkan: true
           - image: 'ubuntu:24.04'
             package: tar.gz
             arch: x86_64
+            wayland: true
           - image: 'almalinux:8'     # glibc 2.28
             package: tar.gz
             arch: arm64
+            wayland: false
           - image: 'debian:12'
             package: deb
             arch: arm64
+            wayland: true
           - image: 'ubuntu:24.04'
             package: deb
             arch: arm64
+            wayland: true
+            vulkan: true
     container: ${{ matrix.image }}
     steps:
       - uses: actions/download-artifact@v8
@@ -192,13 +205,21 @@ jobs:
           name: keepterm-Linux-${{ matrix.arch }}.${{ matrix.package }}
           path: packages
 
+      # tools/start_check.py only (no git in the images: the files come over the API).
+      - uses: actions/checkout@v7
+        with:
+          path: src
+
       - name: Install
         run: |
           if command -v dnf > /dev/null; then
-            dnf -y -q install fontconfig dejavu-sans-mono-fonts
+            dnf -y -q install fontconfig dejavu-sans-mono-fonts xorg-x11-server-Xvfb python3
           else
             apt-get update -qq
-            DEBIAN_FRONTEND=noninteractive apt-get install -y -qq fontconfig fonts-dejavu-core
+            extra=""
+            [ "${{ matrix.wayland }}" = true ] && extra="$extra weston"
+            [ "${{ matrix.vulkan }}" = true ] && extra="$extra mesa-vulkan-drivers"
+            DEBIAN_FRONTEND=noninteractive apt-get install -y -qq fontconfig fonts-dejavu-core xvfb python3 $extra
           fi
           if [ "${{ matrix.package }}" = deb ]; then
             DEBIAN_FRONTEND=noninteractive apt-get install -y -qq ./packages/keepterm-Linux-${{ matrix.arch }}.deb
@@ -218,6 +239,19 @@ jobs:
           "$KT" --pty-run -- sh -c 'echo pty-ok' | tr -d '\r' | grep -q pty-ok
           "$KT" --pty-render /tmp/screen.png --size 40x5 -- sh -c 'echo render-ok'
           test -s /tmp/screen.png
+
+      # A missing server fails these: a check that skips proves nothing.
+      - name: Start a window
+        env:
+          KT_REQUIRE_DISPLAY: x11,wayland
+        run: |
+          sc="python3 -B src/tools/start_check.py $KT"
+          $sc --ws x11
+          if [ "${{ matrix.wayland }}" = true ]; then $sc --ws wayland; fi
+          if [ "${{ matrix.vulkan }}" = true ]; then
+            $sc --ws x11 --renderer vulkan --allow-software-adapter --expect-renderer vulkan
+            $sc --ws wayland --renderer vulkan --allow-software-adapter --expect-renderer vulkan
+          fi
 
   # ========================================
   # Windows x86_64 (MSVC, static CRT)
@@ -251,12 +285,12 @@ jobs:
         run: cpack -G ZIP
 
       # dumpbin (the MSVC shell) checks the imports: no VC++ runtime DLL. The unpacked
-      # keepterm.exe runs --version and --font check.
+      # keepterm.exe runs --version, --font check and --start-check (the runner has a desktop).
       - name: Verify package
         shell: bash
         run: |
           cmake -DPACKAGE="$PWD/build/packages/keepterm-Windows-x86_64.zip" \
-            -DVERSION=${{ needs.metadata.outputs.version }} -P cmake/VerifyPackage.cmake
+            -DVERSION=${{ needs.metadata.outputs.version }} -DSTART_CHECK=ON -P cmake/VerifyPackage.cmake
 
       - name: Upload package
         uses: actions/upload-artifact@v7
@@ -307,7 +341,7 @@ jobs:
         run: |
           cmake -DPACKAGE="$PWD/build/packages/keepterm-macOS-${{ matrix.arch }}.dmg" \
             -DVERSION=${{ needs.metadata.outputs.version }} -DARCH=${{ matrix.arch }} \
-            -DMINOS=${{ env.MACOS_DEPLOYMENT_TARGET }} -P cmake/VerifyPackage.cmake
+            -DMINOS=${{ env.MACOS_DEPLOYMENT_TARGET }} -DSTART_CHECK=ON -P cmake/VerifyPackage.cmake
 
       - name: Upload package
         uses: actions/upload-artifact@v7
