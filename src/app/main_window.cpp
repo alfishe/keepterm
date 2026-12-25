@@ -1634,6 +1634,7 @@ public:
             d.set("projects", json::Value::integer(static_cast<int64_t>(snap.projects.size())));
             d.set("tabs", json::Value::integer(static_cast<int64_t>(tabs)));
             d.set("panes", json::Value::integer(static_cast<int64_t>(model().state().panes.size())));
+            if (r_) d.set("renderer", json::Value::string(std::string(render::backend_name(r_->active()))));
             return control::ok_response(id, std::move(d));
         }
         if (cmd_name == "pane.list") {
@@ -5988,16 +5989,35 @@ private:
         if (auto e = r_->end_frame(); !e) shown = fail("render", e.error());
         if (auto pr = r_->present(); !pr) shown = fail("present", pr.error());
         full_next_ = false;
-        if (shown && opts_.start_check && !core_.start_checked) finish_start_check();
+        if (shown && opts_.start_check && !core_.start_checked) settle_start_check();
         const auto us = std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - t0).count();
         if (opts_.gui.verbose && us > 8000) log::info("ui", "slow frame: " + std::to_string(us) + " us");
         if (uiw_->needs_frame()) win_->request_frame();
     }
 
-    // --start-check: the first frame is on screen. The report, then the loop ends.
-    void finish_start_check() {
+    // --start-check: the first frame is on screen. A compositor may refuse a buffer only after
+    // it got it (Wayland: a dmabuf it cannot import ends the connection a moment later, after the
+    // first frame looked fine): a second of further frames before the report.
+    void settle_start_check() {
         core_.start_checked = true;
-        const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - core_.started).count();
+        start_check_ms_ = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - core_.started).count();
+        const auto until = platform::Clock::now() + std::chrono::milliseconds(1000);
+        auto tick = std::make_shared<std::function<void()>>();
+        *tick = [this, until, tick, alive = alive_] {
+            if (!*alive) return;
+            if (platform::Clock::now() >= until) {
+                finish_start_check();
+                return;
+            }
+            if (uiw_) uiw_->invalidate_all();
+            if (win_) win_->request_frame();
+            p_.loop().add_timer(platform::Clock::now() + std::chrono::milliseconds(100), [tick] { (*tick)(); });
+        };
+        (*tick)();
+    }
+
+    void finish_start_check() {
+        const long long ms = start_check_ms_;
         const platform::DipSize dip = win_->client_size();
         std::printf("window system: %s\n", std::string(platform::detail::window_system_name(p_.info().ws)).c_str());
         std::printf("decorations: %s\n", csd_ ? "client-side (keepterm's title bar)" : "the window system's");
@@ -6014,6 +6034,7 @@ private:
     platform::IPlatform& p_;
     MainWindowOptions opts_;
     AppCore& core_;
+    long long start_check_ms_ = 0;   // --start-check: the first frame, ms after start
     std::optional<ws::WindowId> want_window_;
     std::optional<platform::DipRect> place_;
     const bool quick_;

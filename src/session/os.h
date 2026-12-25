@@ -40,6 +40,12 @@ std::string profile();
 
 // Session endpoint: a socket path on POSIX, a pipe name on Windows.
 std::string endpoint_name(const Paths&, const SessionId&, bool integration = false);
+#ifndef _WIN32
+// The socket folder when KEEPTERM_RUNTIME_DIR is not set: the first candidate under which a
+// session socket (<dir>/sessions/<id>.int.sock) fits sun_path, else the last one. A long
+// XDG_RUNTIME_DIR (or TMPDIR on macOS) left no session able to start.
+std::string pick_runtime_dir(const std::vector<std::string>& candidates);
+#endif
 // The running GUI's control endpoint: <runtime>/control.sock, or the user's pipe
 // prefix + "control" on Windows.
 std::string control_endpoint_name(const Paths&);

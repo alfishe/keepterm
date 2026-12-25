@@ -7,6 +7,19 @@ start a new empty `[Unreleased]`, and push the tag `vX.Y.Z`.
 
 ## [Unreleased]
 
+## [0.4.3] - 2026-12-25
+
+- **Linux: closing Settings no longer crashes keepterm on NVIDIA under Wayland.** Every window had its own
+  Vulkan instance, and the driver's Wayland presentation broke when one of them went: the main window's next
+  frame jumped to a null pointer inside the driver. All windows now share one instance.
+- The renderer auto-detection now waits for the compositor's answer to its test frame: a Wayland compositor
+  that cannot take the GPU's buffers (for example a headless one) made keepterm switch to Vulkan and lose its
+  display connection a moment later; it now stays on the software renderer there.
+- `keepterm --start-check` keeps drawing for a second after the first frame and only then reports success.
+- `keepterm status` shows the renderer in use.
+- Linux: session sockets fall back to `/tmp` when `XDG_RUNTIME_DIR` is too long for a socket path, as on macOS
+  (no shell could start there).
+
 ## [0.4.2] - 2026-12-25
 
 - **Linux: native Wayland.** keepterm opens its windows on Wayland itself (xdg-shell), so it starts in sessions

@@ -16,6 +16,9 @@ namespace kt::render::vulkan {
 // KEEPTERM_VK_DEVICE=<index> picks a physical device by enumeration index.
 Result<std::unique_ptr<IRenderer>> create(const BackendOptions&);
 
+// VkInstances created since process start: renderers alive at the same time share one.
+uint32_t instances_created();
+
 // Validation warnings and errors reported since process start (tests fail on any).
 uint32_t validation_messages();
 // True when the last created instance has the validation layer enabled.

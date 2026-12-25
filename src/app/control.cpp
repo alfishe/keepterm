@@ -434,9 +434,11 @@ int cli_main(int argc, char** argv, int i) {
     if (noun == "--help" || noun == "help") return cli_usage(stdout);
     if (noun == "status") {
         return finish_response(request(*ep, "status", json::Value::object(), 10000), as_json, [](const json::Value& d) {
-            std::printf("keepterm %s (pid %lld): %lld projects, %lld tabs, %lld panes\n", d.str_or("app_version").c_str(),
+            std::printf("keepterm %s (pid %lld): %lld projects, %lld tabs, %lld panes", d.str_or("app_version").c_str(),
                         static_cast<long long>(d.int_or("pid", 0)), static_cast<long long>(d.int_or("projects", 0)),
                         static_cast<long long>(d.int_or("tabs", 0)), static_cast<long long>(d.int_or("panes", 0)));
+            const std::string renderer = d.str_or("renderer");
+            std::printf(renderer.empty() ? "\n" : "; renderer %s\n", renderer.c_str());
         });
     }
     if (noun == "exit" || noun == "restart") return cli_exit(*ep, noun == "restart", args);

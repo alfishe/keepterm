@@ -30,6 +30,7 @@
 #include <sys/types.h>
 #include <spawn.h>
 #include <sys/wait.h>
+#include <sys/un.h>
 #include <unistd.h>
 #if defined(__GLIBC__)
 #include <malloc.h>
@@ -244,23 +245,17 @@ Result<Paths> paths() {
 
     p.runtime = env("KEEPTERM_RUNTIME_DIR");
     if (p.runtime.empty()) {
+        std::vector<std::string> candidates;
 #ifdef __APPLE__
         std::string tmp = env("TMPDIR");
-        if (tmp.empty()) tmp = "/tmp";
         while (tmp.size() > 1 && tmp.back() == '/') tmp.pop_back();
-        p.runtime = tmp + "/keepterm" + suffix + "-" + uid;
-        // sun_path holds 104 bytes on macOS.
-        if (p.runtime.size() + std::string("/sessions/0123456789abcdef.int.sock").size() >= 104) {
-            p.runtime = "/tmp/keepterm" + suffix + "-" + uid;
-        }
+        if (!tmp.empty() && tmp != "/tmp") candidates.push_back(tmp + "/keepterm" + suffix + "-" + uid);
 #else
         const std::string xdg = env("XDG_RUNTIME_DIR");
-        if (!xdg.empty() && is_dir(xdg)) {
-            p.runtime = xdg + "/keepterm" + suffix;
-        } else {
-            p.runtime = "/tmp/keepterm" + suffix + "-" + uid;
-        }
+        if (!xdg.empty() && is_dir(xdg)) candidates.push_back(xdg + "/keepterm" + suffix);
 #endif
+        candidates.push_back("/tmp/keepterm" + suffix + "-" + uid);
+        p.runtime = pick_runtime_dir(candidates);
     }
     p.run_sessions = p.runtime + "/sessions";
 
@@ -293,6 +288,15 @@ Result<Paths> paths() {
     }
     ::chmod(p.state_sessions.c_str(), 0700);
     return p;
+}
+
+std::string pick_runtime_dir(const std::vector<std::string>& candidates) {
+    constexpr std::size_t sun_path = sizeof(sockaddr_un{}.sun_path);   // 104 on macOS, 108 on Linux
+    const std::size_t tail = std::string_view("/sessions/0123456789abcdef.int.sock").size();
+    for (const std::string& c : candidates) {
+        if (c.size() + tail < sun_path) return c;
+    }
+    return candidates.empty() ? std::string() : candidates.back();
 }
 
 std::string endpoint_name(const Paths& p, const SessionId& id, bool integration) {

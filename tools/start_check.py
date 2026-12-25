@@ -105,14 +105,13 @@ def x11_server(root, env, procs, log):
 
 
 def wayland_server(root, env, procs, log):
-    runtime = os.path.join(root, "xdg")
-    os.mkdir(runtime, 0o700)
-    env["XDG_RUNTIME_DIR"] = runtime
+    runtime = env["XDG_RUNTIME_DIR"]   # the private one main() made
     env.pop("DISPLAY", None)
     env.pop("WAYLAND_SOCKET", None)
     name = "kt-wl-%d" % os.getpid()
     sock = os.path.join(runtime, name)
-    weston = shutil.which("weston")
+    want = os.environ.get("KT_WL_SERVER", "")   # weston | mutter | gnome-shell; empty: the first found
+    weston = shutil.which("weston") if want in ("", "weston") else None
     if weston:
         procs.append(start([weston, "--backend=headless-backend.so", "--socket=" + name, "--idle-time=0",
                             "--width=%d" % SIZE[0], "--height=%d" % SIZE[1]], env, log))
@@ -121,7 +120,7 @@ def wayland_server(root, env, procs, log):
             return "weston (headless) " + name, None
         stop(procs)
         procs.clear()
-    mutter = shutil.which("mutter")
+    mutter = shutil.which("gnome-shell" if want == "gnome-shell" else "mutter") if want != "weston" else None
     dbus = shutil.which("dbus-daemon")
     if mutter and dbus:
         # mutter needs a session bus: a private one, not the user's.
@@ -136,8 +135,8 @@ def wayland_server(root, env, procs, log):
                             "--wayland-display", name], env, log))
         if wait_for(sock, procs):
             env["WAYLAND_DISPLAY"] = name
-            return "mutter (headless) " + name, None
-        return None, "mutter did not start"
+            return "%s (headless) %s" % (os.path.basename(mutter), name), None
+        return None, os.path.basename(mutter) + " did not start"
     return None, "no weston and no mutter"
 
 
@@ -170,7 +169,7 @@ def main():
         print("skipped: no Vulkan driver (ICD) installed")
         return SKIP
 
-    root = tempfile.mkdtemp(prefix="kt-start-", dir=os.environ.get("TMPDIR"))
+    root = tempfile.mkdtemp(prefix="kt-", dir=os.environ.get("TMPDIR"))
     procs = []
     log_path = os.path.join(root, "server.log")
     try:
@@ -183,6 +182,16 @@ def main():
                        ("XDG_CACHE_HOME", ".cache")):
             env[v] = os.path.join(home, sub)
         env.pop("KEEPTERM_WS", None)
+        # Nothing of the user's session: a runtime folder of its own (keepterm's control and
+        # session sockets: the test keepterm handed over to the user's running one and the CLI
+        # read its sessions) and no session bus (portals); the Wayland server brings its own bus.
+        # Short: sockets live under it (sun_path holds 108 bytes) - keepterm's session sockets too.
+        runtime = os.path.join(root, "r")
+        os.mkdir(runtime, 0o700)
+        env["XDG_RUNTIME_DIR"] = runtime
+        for v in ("DBUS_SESSION_BUS_ADDRESS", "KEEPTERM_RUNTIME_DIR", "KEEPTERM_STATE_DIR", "KEEPTERM_PROFILE",
+                  "KEEPTERM_CONTROL", "KEEPTERM_PANE"):
+            env.pop(v, None)
         with open(log_path, "wb") as log:
             server, why = (x11_server if a.ws == "x11" else wayland_server)(root, env, procs, log)
             if not server:
@@ -201,6 +210,25 @@ def main():
                     with open(log_path, "rb") as f:
                         print("--- server log ---\n" + f.read()[-4000:].decode(errors="replace"))
                 return r.returncode
+            gpu = a.renderer if a.renderer not in (None, "auto", "software") else None
+            if gpu:
+                # The renderer's own probe under this server first (keepterm's auto-detection runs
+                # it too): a compositor that cannot take this GPU's buffers (a headless mutter and
+                # dmabufs it cannot import) is this machine, not keepterm. A skip, unless the GPU
+                # is required here.
+                pargv = [a.keepterm, "--probe-renderer", gpu] + (["--allow-software-adapter"] if a.allow_software_adapter else [])
+                try:
+                    pr = subprocess.run(pargv, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                        stderr=subprocess.STDOUT, timeout=60)
+                    pout = pr.stdout.decode(errors="replace").strip()
+                    prc = pr.returncode
+                except subprocess.TimeoutExpired:
+                    pout, prc = "the probe did not end within 60 s", -1
+                if prc != 0:
+                    gpu_required = gpu in [w.strip() for w in os.environ.get("KT_TEST_GPU_REQUIRED", "").split(",")]
+                    print("%s: the %s probe failed here (exit code %d): %s" % ("FAIL" if gpu_required else "skipped", gpu, prc,
+                                                                          pout.splitlines()[-1] if pout else ""))
+                    return 1 if gpu_required else SKIP
             argv = [a.keepterm, "--start-check", "--ws", a.ws]
             if a.renderer:
                 argv += ["--renderer", a.renderer]

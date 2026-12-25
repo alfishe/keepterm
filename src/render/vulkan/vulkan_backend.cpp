@@ -36,6 +36,7 @@ struct wl_surface;
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <mutex>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -212,6 +213,29 @@ struct InstanceFns {
 struct DeviceFns {
     KT_VK_DEVICE_FUNCS(KT_VK_DECLARE)
 };
+
+// One VkInstance for the process, shared by every renderer (every window): the NVIDIA driver's
+// Wayland WSI keeps state across instances, and destroying one window's instance (closing
+// Settings) made the next present of another window jump to a null pointer inside the driver.
+// The last renderer to go destroys it.
+struct SharedInstance {
+    VkInstance instance = VK_NULL_HANDLE;
+    InstanceFns in;
+    VkDebugUtilsMessengerEXT messenger = VK_NULL_HANDLE;
+    bool surface_ext = false;     // Xlib (Win32 on Windows)
+    bool surface_ext_2 = false;   // Linux: Wayland
+    SharedInstance() = default;
+    SharedInstance(const SharedInstance&) = delete;
+    SharedInstance& operator=(const SharedInstance&) = delete;
+    ~SharedInstance() {
+        if (messenger && in.vkDestroyDebugUtilsMessengerEXT) in.vkDestroyDebugUtilsMessengerEXT(instance, messenger, nullptr);
+        if (instance) in.vkDestroyInstance(instance, nullptr);
+    }
+};
+
+std::mutex g_instance_mu;
+std::weak_ptr<SharedInstance> g_instance;
+std::atomic<uint32_t> g_instances_created{0};
 
 const char* vk_result_name(VkResult r) {
     switch (r) {
@@ -691,7 +715,25 @@ private:
     // ------------------------------------------------------------ instance and device
 
     Result<void> create_instance() {
+        std::lock_guard<std::mutex> lock(g_instance_mu);
+        shared_ = g_instance.lock();
+        if (!shared_) {
+            auto si = std::make_shared<SharedInstance>();
+            if (auto ok = create_shared_instance(*si); !ok) return ok;
+            g_instances_created.fetch_add(1);
+            g_instance = si;
+            shared_ = std::move(si);
+        }
+        instance_ = shared_->instance;
+        in_ = shared_->in;
+        surface_ext_ = shared_->surface_ext;
+        surface_ext_2_ = shared_->surface_ext_2;
+        return {};
+    }
+
+    static Result<void> create_shared_instance(SharedInstance& si) {
         const Loader& L = loader();
+        bool surface_ext_ = false, surface_ext_2_ = false;
         uint32_t n = 0;
         L.vkEnumerateInstanceExtensionProperties(nullptr, &n, nullptr);
         std::vector<VkExtensionProperties> exts(n);
@@ -741,23 +783,25 @@ private:
         ci.ppEnabledExtensionNames = enable.data();
         ci.enabledLayerCount = static_cast<uint32_t>(layers.size());
         ci.ppEnabledLayerNames = layers.data();
-        const VkResult r = L.vkCreateInstance(&ci, nullptr, &instance_);
+        const VkResult r = L.vkCreateInstance(&ci, nullptr, &si.instance);
         if (r != VK_SUCCESS) return vk_error("vkCreateInstance", r);
-#define KT_VK_LOAD_INSTANCE(name) in_.name = reinterpret_cast<PFN_##name>(L.get_instance_proc(instance_, #name));
+#define KT_VK_LOAD_INSTANCE(name) si.in.name = reinterpret_cast<PFN_##name>(L.get_instance_proc(si.instance, #name));
         KT_VK_INSTANCE_FUNCS(KT_VK_LOAD_INSTANCE)
 #undef KT_VK_LOAD_INSTANCE
-        if (!in_.vkEnumeratePhysicalDevices || !in_.vkCreateDevice || !in_.vkGetDeviceProcAddr)
+        if (!si.in.vkEnumeratePhysicalDevices || !si.in.vkCreateDevice || !si.in.vkGetDeviceProcAddr)
             return make_error(Errc::unavailable, "Vulkan instance functions are missing");
         g_validation_enabled.store(!layers.empty());
-        if (debug && in_.vkCreateDebugUtilsMessengerEXT) {
+        if (debug && si.in.vkCreateDebugUtilsMessengerEXT) {
             VkDebugUtilsMessengerCreateInfoEXT mi{};
             mi.sType = VK_STRUCTURE_TYPE_DEBUG_UTILS_MESSENGER_CREATE_INFO_EXT;
             mi.messageSeverity = VK_DEBUG_UTILS_MESSAGE_SEVERITY_WARNING_BIT_EXT | VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT;
             mi.messageType = VK_DEBUG_UTILS_MESSAGE_TYPE_GENERAL_BIT_EXT | VK_DEBUG_UTILS_MESSAGE_TYPE_VALIDATION_BIT_EXT |
                              VK_DEBUG_UTILS_MESSAGE_TYPE_PERFORMANCE_BIT_EXT;
             mi.pfnUserCallback = debug_callback;
-            in_.vkCreateDebugUtilsMessengerEXT(instance_, &mi, nullptr, &messenger_);
+            si.in.vkCreateDebugUtilsMessengerEXT(si.instance, &mi, nullptr, &si.messenger);
         }
+        si.surface_ext = surface_ext_;
+        si.surface_ext_2 = surface_ext_2_;
         return {};
     }
 
@@ -1593,8 +1637,10 @@ private:
     void destroy_all() {
         if (device_) detach();
         destroy_device_objects();
-        if (messenger_ && in_.vkDestroyDebugUtilsMessengerEXT) in_.vkDestroyDebugUtilsMessengerEXT(instance_, messenger_, nullptr);
-        if (instance_) in_.vkDestroyInstance(instance_, nullptr);
+        instance_ = VK_NULL_HANDLE;
+        in_ = InstanceFns{};
+        std::lock_guard<std::mutex> lock(g_instance_mu);
+        shared_.reset();   // the last renderer destroys the instance
     }
 
     Caps caps_;
@@ -1602,7 +1648,7 @@ private:
     InstanceFns in_;
     DeviceFns dev_;
     VkInstance instance_ = VK_NULL_HANDLE;
-    VkDebugUtilsMessengerEXT messenger_ = VK_NULL_HANDLE;
+    std::shared_ptr<SharedInstance> shared_;
     bool surface_ext_ = false, swapchain_ext_ = false;
     bool surface_ext_2_ = false;   // Linux: VK_KHR_wayland_surface (surface_ext_ is Xlib)
     bool wayland_ = false;         // the attached surface is a wl_surface
@@ -1658,6 +1704,8 @@ Result<std::unique_ptr<IRenderer>> create(const BackendOptions& opts) {
     if (auto ok = r->init(opts); !ok) return Unexpected<Error>(ok.error());
     return std::unique_ptr<IRenderer>(std::move(r));
 }
+
+uint32_t instances_created() { return g_instances_created.load(); }
 
 uint32_t validation_messages() { return g_validation_messages.load(); }
 bool validation_enabled() { return g_validation_enabled.load(); }

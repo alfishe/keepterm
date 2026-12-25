@@ -84,6 +84,12 @@ std::string window_test(BackendKind kind, const BackendOptions& opts, int show_m
                 // A hidden window may have no drawable to present into; only a loss counts.
                 else if (auto pr = (*r)->present(); !pr && pr.error().code == Errc::lost) reason = "present: " + pr.error().what;
             }
+            // The compositor's answer to the buffers: a Wayland compositor that cannot import
+            // them (dmabufs from another GPU, a headless one) ends the connection a moment
+            // later, and the platform ends this process (a failed probe) instead of the GUI.
+            auto& loop = (*platform)->loop();
+            loop.add_timer(platform::Clock::now() + std::chrono::milliseconds(300), [&loop] { loop.quit(0); });
+            loop.run();
             (*r)->detach();
         }
     }
