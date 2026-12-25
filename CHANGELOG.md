@@ -7,6 +7,28 @@ start a new empty `[Unreleased]`, and push the tag `vX.Y.Z`.
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-25
+
+- **Windows 7 SP1 works.** keepterm runs on Windows 7 SP1 x64, with or without its updates: tested on a bare SP1,
+  with the March 2019 rollup and with the Platform Update. Windows 7 has neither ConPTY nor the console driver of
+  the bundled console host, so its panes use keepterm's console agent. What kept it from working:
+  - no program started in a pane: the agent passed Windows 7's console handles in a way 7 refuses;
+  - characters outside the system code page showed as `?`: the agent's hidden console now uses a TrueType font;
+  - cmd showed its prompt marks as text (`←]133;A`) in every prompt: a console without escape sequences (before
+    Windows 10 1511) gets no marks from cmd now; PowerShell keeps its marks, which do not go through the console;
+  - without update KB2533623, Direct3D 11 and DirectWrite looked absent, so keepterm drew on the CPU and found
+    fonts by scanning the font folders; it now loads them from System32 there too;
+  - memory keepterm gave back stayed counted in its working set.
+
+- **Fixed (Windows): a new window larger than the screen.** keepterm opened its window at the size it asked for,
+  even beyond the screen (the default size on a 1024x768 screen, or a size saved on a bigger monitor). A new window
+  is now fitted into its monitor's work area, the taskbar left free.
+
+- **Fixed (Windows): a keepterm command could fail with "no such endpoint"** when another command had just
+  finished talking to the same window or session: the name it connects to vanished for a moment.
+
+- Windows error messages now show the error code, and errors about a lock file name the file.
+
 ## [0.3.0] - 2026-12-24
 
 - **Fixed: after Wake the keys went nowhere.** A click on the **Wake** button of a sleeping agent left the keyboard

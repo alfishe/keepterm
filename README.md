@@ -4,7 +4,7 @@
 
 One native executable, with or without a GPU, for:
 
-- **Windows** 10 and 11, Windows Server 2016 and newer (x64)
+- **Windows** 7 SP1, 10 and 11, Windows Server 2016 and newer (x64)
 - **macOS** 13 and newer (Apple silicon and Intel)
 - **Linux** x86_64 with glibc 2.28 or newer (RHEL 8, Debian 10, Ubuntu 18.10 and newer)
 
@@ -46,14 +46,14 @@ One native executable, with or without a GPU, for:
 - **Resource monitor:** memory and CPU per pane, tab and project with the whole process tree; `keepterm --resources --json` for scripts.
 - **Command palette** with fuzzy matching, and keymaps per OS, fully rebindable.
 - **Themes:** built-in light, dark and high-contrast, the iTerm2-Color-Schemes collection and Ghostty theme files; follows the OS light/dark mode.
-- **Windows Server 2016 is a first-class target:** it has no ConPTY, so keepterm brings its own console agent there and uses ConPTY on newer Windows.
+- **Old Windows are first-class targets:** keepterm brings its own console host (OpenConsole, for Windows 8 and later, Server 2016 included) and a console agent for Windows 7 SP1, so neither needs ConPTY.
 - **Nothing to install:** the C++ runtime and all third-party code are linked in. Renderers are Direct3D 11, Metal, Vulkan and a full CPU renderer; the CPU renderer is used without a GPU and over RDP.
 
 ## Platforms and downloads
 
 | Package | System | Terminal backend | Renderers |
 |---|---|---|---|
-| `keepterm-Windows-x86_64.zip` | Windows 10, 11, Windows Server 2016 or newer, x64 | console agent (1607), ConPTY (1809+) | Direct3D 11, CPU |
+| `keepterm-Windows-x86_64.zip` | Windows 7 SP1, 10, 11, Windows Server 2016 or newer, x64 | bundled OpenConsole (8+, Server 2016), console agent (7 SP1), ConPTY (fallback) | Direct3D 11, CPU |
 | `keepterm-macOS-arm64.dmg` | macOS 13+, Apple silicon | POSIX pty | Metal, CPU |
 | `keepterm-macOS-x86_64.dmg` | macOS 13+, Intel | POSIX pty | Metal, CPU |
 | `keepterm-Linux-x86_64.tar.gz` | Linux x86_64, glibc 2.28+ | POSIX pty | Vulkan, CPU |
