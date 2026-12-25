@@ -282,6 +282,22 @@ void Agent::setup_console() {
 }
 
 void Agent::fit_font(int cols, int rows) {
+    // A TrueType font first: with a raster font (the default of a new console on Windows 7) the
+    // console host stores every character outside its code page as '?', so Cyrillic or CJK output
+    // never reached the screen. The window is invisible; only the stored text matters.
+    CONSOLE_FONT_INFOEX cur{};
+    cur.cbSize = sizeof cur;
+    if (::GetCurrentConsoleFontEx(conout_main_, FALSE, &cur) && (cur.FontFamily & TMPF_TRUETYPE) == 0) {
+        for (const wchar_t* face : {L"Consolas", L"Lucida Console"}) {
+            CONSOLE_FONT_INFOEX fi{};
+            fi.cbSize = sizeof fi;
+            fi.dwFontSize = COORD{0, 12};
+            fi.FontFamily = FF_DONTCARE;
+            fi.FontWeight = FW_NORMAL;
+            wcscpy_s(fi.FaceName, face);
+            if (::SetCurrentConsoleFontEx(conout_main_, FALSE, &fi)) break;
+        }
+    }
     COORD lg = ::GetLargestConsoleWindowSize(conout_main_);
     if (lg.X >= cols && lg.Y >= rows) return;
     // The window can never exceed monitor size / font size: shrink the font. The
@@ -370,15 +386,20 @@ bool Agent::spawn_child(const Frame& spawn) {
     std::memcpy(env.data(), env_bytes.data(), env.size() * sizeof(wchar_t));
     std::wstring cmd = cmd_s;
 
-    // Only the two console handles are inherited (PROC_THREAD_ATTRIBUTE_HANDLE_LIST).
+    // Only the two console handles are inherited (PROC_THREAD_ATTRIBUTE_HANDLE_LIST). On Windows 7
+    // they are console pseudo handles, which the list rejects (error 1450): there the list is left
+    // out, and nothing else is inherited because the agent opens no other handle as inheritable.
     HANDLE inherit[2] = {conin_, conout_main_};
+    const bool use_list = !win::is_console_pseudo_handle(conin_) && !win::is_console_pseudo_handle(conout_main_);
     SIZE_T attr_size = 0;
     ::InitializeProcThreadAttributeList(nullptr, 1, 0, &attr_size);
     std::vector<std::byte> attr_buf(attr_size);
     auto* attrs = reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(attr_buf.data());
     ::InitializeProcThreadAttributeList(attrs, 1, 0, &attr_size);
-    ::UpdateProcThreadAttribute(attrs, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, inherit, sizeof inherit, nullptr,
-                                nullptr);
+    if (use_list) {
+        ::UpdateProcThreadAttribute(attrs, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, inherit, sizeof inherit, nullptr,
+                                    nullptr);
+    }
     STARTUPINFOEXW si{};
     si.StartupInfo.cb = sizeof si;
     si.StartupInfo.dwFlags = STARTF_USESTDHANDLES;

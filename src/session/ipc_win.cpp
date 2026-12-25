@@ -278,6 +278,11 @@ public:
                 continue;
             }
             Handle h = std::move(next_);
+            // The next instance before this one is handed out: a pipe name exists only while one of
+            // its instances does, so a client that ends its call before accept() runs again would
+            // take the name with it and the next client would find no endpoint (seen on Windows 7).
+            // With a full instance limit this fails; accept() then creates it on its next round.
+            if (auto n = create(false)) next_ = std::move(*n);
             ULONG pid = 0;
             ::GetNamedPipeClientProcessId(h.get(), &pid);
             if (auto c = check_peer_pid(pid, h.get(), true); !c) {

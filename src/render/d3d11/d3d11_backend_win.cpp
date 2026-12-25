@@ -1,6 +1,6 @@
 // Direct3D 11 backend on the shared GPU pipeline (gpu/gpu_common.h).
 //
-// d3d11.dll and dxgi.dll are loaded with LoadLibraryExW(LOAD_LIBRARY_SEARCH_SYSTEM32) on first
+// d3d11.dll and dxgi.dll are loaded from System32 (platform::load_system_dll) on first
 // use and never linked; COM interface ids come from __uuidof, so no import library either.
 // Device: feature level 11_1 .. 10_0 on the first hardware adapter (IDXGIFactory6 minimum-power
 // order where the OS has it, 1803+); software adapters only when explicitly allowed.
@@ -23,6 +23,7 @@
 #include <unordered_map>
 #include <vector>
 
+#include "platform/system_dll_win.h"
 #include "platform_gui/native_surface.h"
 #include "render/d3d11/d3d11_backend.h"
 #include "render/damage.h"
@@ -49,8 +50,8 @@ struct Api {
 const Api& api() {
     static const Api a = [] {
         Api r;
-        HMODULE d3d = LoadLibraryExW(L"d3d11.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
-        HMODULE dxgi = LoadLibraryExW(L"dxgi.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+        HMODULE d3d = platform::load_system_dll(L"d3d11.dll");
+        HMODULE dxgi = platform::load_system_dll(L"dxgi.dll");
         if (!d3d || !dxgi) {
             r.error = "d3d11.dll or dxgi.dll is not available";
             return r;

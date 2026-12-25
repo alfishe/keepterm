@@ -11,6 +11,7 @@
 #include <utility>
 
 #include "base/log.h"
+#include "platform/system_dll_win.h"
 #include "platform_gui/clipboard_image_win.h"
 #include "platform_gui/keyboard.h"
 #include "platform_gui/utf.h"
@@ -37,7 +38,7 @@ Fns load_fns() {
     resolve(user32, "AdjustWindowRectExForDpi", f.AdjustWindowRectExForDpi);
     resolve(user32, "EnableNonClientDpiScaling", f.EnableNonClientDpiScaling);
     // System32 only: never from the application directory or the current directory.
-    HMODULE shcore = LoadLibraryExW(L"shcore.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+    HMODULE shcore = platform::load_system_dll(L"shcore.dll");
     resolve(shcore, "SetProcessDpiAwareness", f.SetProcessDpiAwareness);
     resolve(shcore, "GetDpiForMonitor", f.GetDpiForMonitor);
     return f;

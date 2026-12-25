@@ -764,14 +764,16 @@ void LazyPages::discard(std::size_t off, std::size_t len) {
     if (b <= a) return;
     // Windows 8.1 and later: the pages leave the working set and stay committed, so the next
     // write cannot fail for want of commit. Not a fallible decommit and recommit. Resolved at run
-    // time (Windows 7 has no such export); there MEM_RESET marks them discardable instead.
+    // time (Windows 7 has no such export); there MEM_RESET marks them discardable instead, and
+    // VirtualUnlock of the unlocked range takes them out of the working set (documented: it fails
+    // with ERROR_NOT_LOCKED and still releases the pages), so they stop counting at once.
     using DiscardFn = DWORD(WINAPI*)(PVOID, SIZE_T);
     static const DiscardFn discard_fn = [] {
         HMODULE k = ::GetModuleHandleW(L"kernel32.dll");
         return k ? reinterpret_cast<DiscardFn>(reinterpret_cast<void*>(::GetProcAddress(k, "DiscardVirtualMemory"))) : nullptr;
     }();
     if (discard_fn) (void)discard_fn(p_ + a, b - a);
-    else (void)::VirtualAlloc(p_ + a, b - a, MEM_RESET, PAGE_READWRITE);
+    else if (::VirtualAlloc(p_ + a, b - a, MEM_RESET, PAGE_READWRITE)) (void)::VirtualUnlock(p_ + a, b - a);
 }
 
 std::size_t LazyPages::resident_bytes() const {

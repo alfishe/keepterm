@@ -2,6 +2,7 @@
 
 #include <cerrno>
 #include <cstring>
+#include <string>
 
 #ifdef _WIN32
 #include <windows.h>
@@ -27,6 +28,7 @@ std::string_view to_string(Errc c) {
 Unexpected<Error> last_os_error(std::string what) {
 #ifdef _WIN32
     const auto code = static_cast<int64_t>(::GetLastError());
+    what += " (error " + std::to_string(code) + ")";
 #else
     const auto code = static_cast<int64_t>(errno);
     what += ": ";

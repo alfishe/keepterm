@@ -583,19 +583,35 @@ Result<ClientReport> read_client_report(HANDLE pipe, HANDLE conhost, DWORD ms) {
 
 bool conpty_available() { return api() != nullptr; }
 
-bool console_driver_available() {
-    // The console driver (\Device\ConDrv) came with Windows 8 (6.2). RtlGetVersion, not
-    // GetVersionExW: it reports the real version whatever the manifest says.
-    static const bool yes = [] {
+namespace {
+// The real version: RtlGetVersion, not GetVersionExW, reports it whatever the manifest says.
+// Zero when unknown.
+const OSVERSIONINFOW& real_version() {
+    static const OSVERSIONINFOW v = [] {
         using Fn = LONG(WINAPI*)(OSVERSIONINFOW*);
-        OSVERSIONINFOW v{};
-        v.dwOSVersionInfoSize = sizeof v;
+        OSVERSIONINFOW r{};
+        r.dwOSVersionInfoSize = sizeof r;
         HMODULE nt = ::GetModuleHandleW(L"ntdll.dll");
         auto fn = nt ? reinterpret_cast<Fn>(reinterpret_cast<void*>(::GetProcAddress(nt, "RtlGetVersion"))) : nullptr;
-        if (!fn || fn(&v) != 0) return true;   // unknown: let the start decide (the fallback catches it)
-        return v.dwMajorVersion > 6 || (v.dwMajorVersion == 6 && v.dwMinorVersion >= 2);
+        if (!fn || fn(&r) != 0) r = OSVERSIONINFOW{};
+        return r;
     }();
-    return yes;
+    return v;
+}
+}  // namespace
+
+bool console_driver_available() {
+    // The console driver (\Device\ConDrv) came with Windows 8 (6.2). Unknown: let the start
+    // decide (the fallback catches it).
+    const OSVERSIONINFOW& v = real_version();
+    if (v.dwMajorVersion == 0) return true;
+    return v.dwMajorVersion > 6 || (v.dwMajorVersion == 6 && v.dwMinorVersion >= 2);
+}
+
+bool system_console_vt() {
+    const OSVERSIONINFOW& v = real_version();
+    if (v.dwMajorVersion == 0) return true;   // unknown: as on current Windows
+    return v.dwMajorVersion > 10 || (v.dwMajorVersion == 10 && v.dwBuildNumber >= 10586);
 }
 
 std::optional<std::wstring> openconsole_path() {

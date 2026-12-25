@@ -15,6 +15,14 @@
 
 namespace kt::pty::win {
 
+// Windows 7 has no console driver: its console handles are not kernel handles but cookies of the
+// console host with the two low bits set (3, 7, 11, ...), where kernel handles are multiples of 4.
+// Such handles cannot go into PROC_THREAD_ATTRIBUTE_HANDLE_LIST (CreateProcess fails with
+// ERROR_NO_SYSTEM_RESOURCES, 1450); a child on the same console reaches them without the list.
+inline bool is_console_pseudo_handle(HANDLE h) {
+    return (reinterpret_cast<std::uintptr_t>(h) & 3) == 3;
+}
+
 class Handle {
 public:
     Handle() = default;

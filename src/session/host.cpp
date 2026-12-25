@@ -60,6 +60,10 @@
 #include "store/usage.h"
 #include "vt/terminal.h"
 
+#ifdef _WIN32
+#include "pty/backends_win.h"
+#endif
+
 #ifndef KT_VERSION
 #define KT_VERSION "0.0.0"
 #endif
@@ -711,8 +715,13 @@ Result<void> Host::setup() {
                 int_endpoint.clear();
             }
         }
+        bool console_vt = true;
+#ifdef _WIN32
+        // The agent's console is the system's: before Windows 10 1511 it shows the marks as text.
+        console_vt = kind != pty::BackendKind::ConsoleAgent || pty::win::system_console_vt();
+#endif
         if (auto dir = pty::install_integration_scripts(paths_.state)) {
-            pty::apply_integration(spec, *dir, int_endpoint);
+            pty::apply_integration(spec, *dir, int_endpoint, console_vt);
         } else {
             log::warn("host", "shell integration: " + dir.error().what);
         }

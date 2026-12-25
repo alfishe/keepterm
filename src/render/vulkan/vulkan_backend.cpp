@@ -38,6 +38,9 @@
 
 #include "base/log.h"
 #include "platform_gui/native_surface.h"
+#ifdef _WIN32
+#include "platform/system_dll_win.h"
+#endif
 #include "render/damage.h"
 #include "render/gpu/gpu_common.h"
 #include "render/shaders/gen/quad_spirv.h"
@@ -171,7 +174,7 @@ const Loader& loader() {
         Loader r;
         void* proc = nullptr;
 #ifdef _WIN32
-        HMODULE lib = LoadLibraryExW(L"vulkan-1.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+        HMODULE lib = platform::load_system_dll(L"vulkan-1.dll");
         if (lib) proc = reinterpret_cast<void*>(GetProcAddress(lib, "vkGetInstanceProcAddr"));
 #else
         void* lib = dlopen("libvulkan.so.1", RTLD_NOW | RTLD_LOCAL);

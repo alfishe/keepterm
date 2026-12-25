@@ -510,7 +510,8 @@ Result<std::string> install_integration_scripts(const std::string& state_dir) {
     return from_path(final_dir);
 }
 
-bool apply_integration(SpawnSpec& spec, const std::string& scripts_dir, const std::string& integration_endpoint) {
+bool apply_integration(SpawnSpec& spec, const std::string& scripts_dir, const std::string& integration_endpoint,
+                       bool console_vt) {
     if (spec.argv.empty() || scripts_dir.empty()) return false;
     const ShellInfo info = classify_shell(spec.argv[0]);
     std::vector<std::string>& a = spec.argv;
@@ -570,7 +571,7 @@ bool apply_integration(SpawnSpec& spec, const std::string& scripts_dir, const st
             break;
         }
         case ShellKind::Cmd: {
-            if (cmd_runs_command(a)) return false;
+            if (cmd_runs_command(a) || !console_vt) return false;
             std::string user = child_env(spec, "PROMPT").value_or("");
             if (user.empty()) user = "$P$G";
             set_env(spec, "PROMPT", std::string(kCmdPrefix) + user + std::string(kCmdSuffix));

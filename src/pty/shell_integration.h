@@ -35,8 +35,11 @@ Result<std::string> install_integration_scripts(const std::string& state_dir);
 // Injects the integration into `spec` through arguments and environment only. Nothing is
 // injected when the arguments run a command or a script (-c, -Command, -File, /c, /k, a script
 // path), for unknown shells and for WSL. A non-empty `integration_endpoint` is also put into
-// KEEPTERM_INTEGRATION (the side channel). Returns true if anything was injected.
-bool apply_integration(SpawnSpec& spec, const std::string& scripts_dir, const std::string& integration_endpoint);
+// KEEPTERM_INTEGRATION (the side channel). `console_vt` false: the console shows escape sequences
+// as text (the console agent before Windows 10 1511); cmd, whose prompt marks have no side
+// channel, then gets nothing. Returns true if anything was injected.
+bool apply_integration(SpawnSpec& spec, const std::string& scripts_dir, const std::string& integration_endpoint,
+                       bool console_vt = true);
 
 // The script texts, for tests and for hashing.
 struct IntegrationFile {

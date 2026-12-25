@@ -17,6 +17,8 @@
 #include <sys/syscall.h>
 #endif
 
+#include "platform/paths.h"
+
 namespace kt::store {
 
 namespace {
@@ -124,7 +126,7 @@ void sync_dir(const std::filesystem::path& dir) {
 
 Result<std::unique_ptr<LockFile>> LockFile::try_acquire(const std::filesystem::path& p) {
     const int fd = ::open(p.c_str(), O_RDWR | O_CREAT | O_CLOEXEC, 0600);
-    if (fd < 0) return last_os_error("open lock file");
+    if (fd < 0) return last_os_error("open lock file " + platform::paths::to_utf8(p));
     if (::flock(fd, LOCK_EX | LOCK_NB) != 0) {
         const int e = errno;
         ::close(fd);

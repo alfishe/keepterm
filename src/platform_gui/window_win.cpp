@@ -92,6 +92,7 @@ public:
             flags |= SWP_NOMOVE;
         }
         SetWindowPos(hwnd_, nullptr, x, y, rc.right - rc.left, rc.bottom - rc.top, flags);
+        if (!quick_) fit_into_work_area();
         RECT cr{};
         GetClientRect(hwnd_, &cr);
         px_ = PxSize{cr.right, cr.bottom};
@@ -475,6 +476,21 @@ private:
         const int d = dc ? GetDeviceCaps(dc, LOGPIXELSX) : 96;
         if (dc) ReleaseDC(nullptr, dc);
         return static_cast<UINT>(d > 0 ? d : 96);
+    }
+
+    // Within the work area of its monitor (detail::fit_into_work_area), never below its minimum size.
+    void fit_into_work_area() {
+        MONITORINFO mi{};
+        mi.cbSize = sizeof mi;
+        RECT wr{};
+        if (!GetWindowRect(hwnd_, &wr) || !GetMonitorInfoW(MonitorFromWindow(hwnd_, MONITOR_DEFAULTTONEAREST), &mi)) return;
+        RECT mn{0, 0, detail::dip_to_px(min_size_.w, scale_), detail::dip_to_px(min_size_.h, scale_)};
+        adjust(mn, dpi_);
+        const detail::PxBox was{wr.left, wr.top, wr.right, wr.bottom};
+        const detail::PxBox to = detail::fit_into_work_area(
+            was, {mi.rcWork.left, mi.rcWork.top, mi.rcWork.right, mi.rcWork.bottom}, mn.right - mn.left, mn.bottom - mn.top);
+        if (to == was) return;
+        SetWindowPos(hwnd_, nullptr, to.left, to.top, to.right - to.left, to.bottom - to.top, SWP_NOZORDER | SWP_NOACTIVATE);
     }
 
     void adjust(RECT& rc, UINT dpi) const {

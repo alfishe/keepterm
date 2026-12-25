@@ -16,6 +16,8 @@
 #include <cstring>
 #include <memory>
 
+#include "platform/system_dll_win.h"
+
 namespace kt::text {
 
 namespace {
@@ -343,7 +345,7 @@ private:
 }  // namespace
 
 std::unique_ptr<IFontSource> create_font_source() {
-    HMODULE dll = LoadLibraryExW(L"dwrite.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+    HMODULE dll = platform::load_system_dll(L"dwrite.dll");
     if (dll) {
         using CreateFactory = HRESULT(WINAPI*)(DWRITE_FACTORY_TYPE, REFIID, IUnknown**);
         const FARPROC proc = GetProcAddress(dll, "DWriteCreateFactory");

@@ -4,6 +4,8 @@
 
 #include <windows.h>
 
+#include "platform/paths.h"
+
 namespace kt::store {
 
 namespace {
@@ -109,7 +111,7 @@ void sync_dir(const std::filesystem::path&) {}
 Result<std::unique_ptr<LockFile>> LockFile::try_acquire(const std::filesystem::path& p) {
     HANDLE h = ::CreateFileW(p.c_str(), GENERIC_READ | GENERIC_WRITE, kShareAll, nullptr, OPEN_ALWAYS,
                              FILE_ATTRIBUTE_NORMAL, nullptr);
-    if (h == INVALID_HANDLE_VALUE) return last_os_error("CreateFileW lock file");
+    if (h == INVALID_HANDLE_VALUE) return last_os_error("CreateFileW lock file " + platform::paths::to_utf8(p));
     OVERLAPPED ov{};
     if (!::LockFileEx(h, LOCKFILE_EXCLUSIVE_LOCK | LOCKFILE_FAIL_IMMEDIATELY, 0, 1, 0, &ov)) {
         const DWORD err = ::GetLastError();
