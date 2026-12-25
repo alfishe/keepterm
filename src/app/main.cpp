@@ -346,6 +346,9 @@ int main(int argc, char** argv) {
 #ifdef KT_HAVE_RENDER_PROBE
     if (cmd == "--probe-renderer") return kt::render::run_probe_command(argc, argv);
 #endif
+#ifdef KT_HAVE_GUI
+    if (cmd == "--font" && argc > 2 && std::string_view(argv[2]) == "check") return kt::app::font_check(argc, argv, 3);
+#endif
 #ifdef KT_HAVE_THEME
     if (cmd == "--theme") return kt::theme::theme_cli(argc, argv, 2);
     if (cmd == "--font") return kt::theme::font_cli(argc, argv, 2);

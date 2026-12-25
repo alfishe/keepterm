@@ -983,6 +983,9 @@ const std::vector<CommandInfo>& command_catalog() {
               {pos("name", "string", "theme name", true), opt("toml", "boolean", "--toml", "as a TOML theme file"), profile}, false);
         local("font.list", {"--font", "list"}, "keepterm --font list [--all]", "monospace font families (all: every family)",
               {opt("all", "boolean", "--all", "every family")}, false);
+        local("font.check", {"--font", "check"}, "keepterm --font check [--config F] [--set K=V]...",
+              "the fonts a window starts with: resolved and opened, without a window",
+              {opt("config", "string", "--config", "this config file"), opt("set", "array", "--set", "KEY=VALUE overrides")}, false);
         return out;
     }();
     return all;

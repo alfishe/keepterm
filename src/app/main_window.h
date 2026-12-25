@@ -9,11 +9,14 @@
 //               (tests, the fallback when no host can start).
 #pragma once
 
+#include <cstdio>
 #include <string>
 #include <vector>
 
 #include "app/gui_options.h"
+#include "config/config.h"
 #include "platform_gui/platform.h"
+#include "text/font.h"
 
 namespace kt::app {
 
@@ -28,5 +31,18 @@ struct MainWindowOptions {
 
 // Runs the window until it closes. Returns the process exit code (127 when setup failed).
 int run_main_window(platform::IPlatform& p, MainWindowOptions opts);
+
+// Why the last window opened could not be set up ("window: ...", "renderer: ..."), one line
+// each; empty when nothing failed. Also printed to stderr and kept in the audit journal.
+const std::string& last_start_error();
+
+// The terminal font spec of a config at `pt` points (font.family, font.fallback,
+// font.line_height).
+text::FontSpec terminal_font_spec(const config::Config& cfg, float pt);
+
+// `keepterm --font check`: resolves the terminal and interface fonts of `cfg` and opens them in
+// font sets as a window does at start, without a window. Prints the files and any error to
+// `out`; false when a window could not start with them.
+bool check_start_fonts(const config::Config& cfg, std::FILE* out);
 
 }  // namespace kt::app

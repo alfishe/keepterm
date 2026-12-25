@@ -89,6 +89,9 @@ public:
     AuditRecorder& operator=(const AuditRecorder&) = delete;
 
     void started();
+    // A window could not be set up (window, fonts, renderer): `error` says why. A start from
+    // Explorer has no console for stderr; the journal keeps the reason.
+    void start_failed(const std::string& error);
     void quitting();   // once; later calls do nothing
     void observe_agent(PaneId pane, const AgentObservation& o);
 

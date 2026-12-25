@@ -205,6 +205,13 @@ void AuditRecorder::started() {
     emit("keepterm_started", std::move(v));
 }
 
+void AuditRecorder::start_failed(const std::string& error) {
+    Value v = Value::object();
+    v.set("version", str(opts_.writer.version));
+    v.set("error", str(error));
+    emit("keepterm_start_failed", std::move(v));
+}
+
 void AuditRecorder::quitting() {
     if (quit_) return;
     quit_ = true;

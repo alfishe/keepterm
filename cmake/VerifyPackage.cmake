@@ -11,6 +11,9 @@
 # ALLOW_PDB: a Windows debug build (CTest in Debug trees) may point to its PDB.
 # ARCH (macOS): the one architecture each binary must carry
 # (one package per architecture).
+# FONT_CHECK (default ON): `keepterm --font check` from the unpacked folder must pass: the fonts a
+# window starts with resolve and open on this machine. OFF where no fonts are installed (the
+# Linux build container; the Linux packages are checked in clean systems with fonts instead).
 # Every problem is listed; the script fails at the end if there was any.
 
 cmake_minimum_required(VERSION 3.28)
@@ -153,6 +156,18 @@ if(EXISTS "${main}")
         problem("${main_exe} --version: rc=${rc} out='${out}' err='${err}'")
     else()
         ok("${main_exe} --version: ${out}")
+    endif()
+    # A window that cannot open its fonts does not start (an unreadable font file did that).
+    if(NOT DEFINED FONT_CHECK OR FONT_CHECK)
+        execute_process(COMMAND ${CMAKE_COMMAND} -E env --unset=LD_LIBRARY_PATH --unset=DYLD_LIBRARY_PATH
+                "${main}" --font check
+            OUTPUT_VARIABLE out ERROR_VARIABLE err RESULT_VARIABLE rc TIMEOUT 120)
+        if(NOT rc EQUAL 0)
+            problem("${main_exe} --font check: rc=${rc}\n${out}${err}")
+        else()
+            string(REGEX MATCH "terminal: [^\n]*" term "${out}")
+            ok("${main_exe} --font check: ${term}")
+        endif()
     endif()
 endif()
 

@@ -7,6 +7,24 @@ start a new empty `[Unreleased]`, and push the tag `vX.Y.Z`.
 
 ## [Unreleased]
 
+## [0.4.1] - 2026-12-25
+
+- **Fixed: keepterm did not start when a font file could not be read.** The window closed at once, before it
+  appeared, without a word. On Windows it happened after a Windows Terminal update: Windows Terminal brings Cascadia
+  Mono, the default font, in its app package, and the font cache still pointed into the old package folder, which
+  nobody can read. keepterm now skips font files it cannot open and takes the same face from another file (Cascadia
+  Mono is also in the Windows font folder), else another monospace font.
+
+- **A window that cannot start now says why.** Started from Explorer, keepterm shows the reason in a message box
+  (and it is kept in the audit journal); before, the window just did not appear. Errors about a font file name the
+  file and the reason.
+
+- **Linux arm64 packages:** `keepterm-Linux-arm64.tar.gz` and `.deb`, for aarch64 systems with glibc 2.28 or newer
+  (tested on an RK3588 board with Ubuntu 24.04).
+
+- New command `keepterm --font check`: resolves and opens the fonts a window starts with, without opening a window,
+  and prints the files. The release packages run it on every platform before they are published.
+
 ## [0.4.0] - 2026-12-25
 
 - **Windows 7 SP1 works.** keepterm runs on Windows 7 SP1 x64, with or without its updates: tested on a bare SP1,

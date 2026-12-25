@@ -5,9 +5,12 @@
 #include "text/run_cache.h"
 
 #include <algorithm>
+#include <cerrno>
 #include <cmath>
+#include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <system_error>
 
 namespace kt::text {
 
@@ -157,13 +160,19 @@ namespace {
 
 Result<std::shared_ptr<const std::vector<uint8_t>>> read_file(const std::string& path) {
     // Font files are read whole for now; memory mapping goes through platform_core later.
-    std::ifstream in(path, std::ios::binary | std::ios::ate);
-    if (!in) return make_error(Errc::unavailable, "cannot open font file");
+    // The path is UTF-8: through std::filesystem it opens with the wide API on Windows.
+    errno = 0;
+    std::ifstream in(std::filesystem::path(std::u8string(path.begin(), path.end())), std::ios::binary | std::ios::ate);
+    if (!in) {
+        const int err = errno;
+        return make_error(Errc::unavailable,
+                          "cannot open font file " + path + (err ? ": " + std::generic_category().message(err) : std::string()));
+    }
     const std::streamoff size = in.tellg();
-    if (size <= 0 || size > (std::streamoff{256} << 20)) return make_error(Errc::corrupt, "bad font file size");
+    if (size <= 0 || size > (std::streamoff{256} << 20)) return make_error(Errc::corrupt, "bad font file size: " + path);
     auto data = std::make_shared<std::vector<uint8_t>>(static_cast<size_t>(size));
     in.seekg(0);
-    if (!in.read(reinterpret_cast<char*>(data->data()), size)) return make_error(Errc::os_error, "cannot read font file");
+    if (!in.read(reinterpret_cast<char*>(data->data()), size)) return make_error(Errc::os_error, "cannot read font file " + path);
     return std::shared_ptr<const std::vector<uint8_t>>(std::move(data));
 }
 

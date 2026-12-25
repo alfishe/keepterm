@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cstdlib>
 #include <filesystem>
+#include <fstream>
 #include <system_error>
 
 #include <ft2build.h>
@@ -79,6 +80,13 @@ bool family_equal(std::string_view a, std::string_view b) {
     return true;
 }
 
+bool font_file_readable(const FontFileRef& ref) {
+    if (ref.memory) return !ref.memory->empty();
+    if (ref.path.empty()) return false;
+    std::ifstream in(std::filesystem::path(std::u8string(ref.path.begin(), ref.path.end())), std::ios::binary);
+    return static_cast<bool>(in);
+}
+
 uint32_t face_index_for_postscript(const std::string& path, std::string_view postscript) {
     if (postscript.empty()) return 0;
     FtLib ft;
@@ -96,14 +104,20 @@ uint32_t face_index_for_postscript(const std::string& path, std::string_view pos
 
 Result<FontFiles> resolve_font_files(IFontSource& src, const FontSpec& spec, std::vector<std::string>* missing) {
     FontFiles files;
+    // Only files that open count: a source can name a file nobody can read (a font of an app
+    // package whose old folder an update left behind), and the window would not start.
+    auto readable = [](std::optional<FontFileRef> r) -> std::optional<FontFileRef> {
+        if (r && !font_file_readable(*r)) return std::nullopt;
+        return r;
+    };
     // A weight other than the style's own is tried first, then the plain style.
     auto query = [&](const std::string& fam, Style s) -> std::optional<FontFileRef> {
         const bool bold = s == Style::bold || s == Style::bold_italic;
         const uint16_t w = bold ? spec.bold_weight : spec.weight;
         if (w != 0 && w != (bold ? 700 : 400)) {
-            if (auto r = src.match(FontQuery{fam, s, w})) return r;
+            if (auto r = readable(src.match(FontQuery{fam, s, w}))) return r;
         }
-        return src.match(FontQuery{fam, s, 0});
+        return readable(src.match(FontQuery{fam, s, 0}));
     };
     for (const std::string& fam : spec.families) {
         if (fam.empty()) continue;
@@ -116,11 +130,26 @@ Result<FontFiles> resolve_font_files(IFontSource& src, const FontSpec& spec, std
     }
     if (files.family.empty()) {
         const std::string def = src.default_monospace();
-        if (def.empty()) return make_error(Errc::unavailable, "no monospace font found");
-        auto r = query(def, Style::regular);
-        if (!r) return make_error(Errc::unavailable, "default monospace font not found: " + def);
-        files.family = def;
-        files.regular = *r;
+        if (!def.empty()) {
+            if (auto r = query(def, Style::regular)) {
+                files.family = def;
+                files.regular = *r;
+            }
+        }
+        // The default family absent or unreadable: any other monospace family of the system.
+        if (files.family.empty()) {
+            for (const std::string& fam : monospace_families(src)) {
+                if (family_equal(fam, def)) continue;
+                if (auto r = query(fam, Style::regular)) {
+                    files.family = fam;
+                    files.regular = *r;
+                    break;
+                }
+            }
+        }
+        if (files.family.empty())
+            return make_error(Errc::unavailable, def.empty() ? std::string("no monospace font found")
+                                                             : "no readable monospace font (default: " + def + ")");
     }
     auto styled = [&](Style s) -> std::optional<FontFileRef> {
         auto r = query(files.family, s);
@@ -134,7 +163,7 @@ Result<FontFiles> resolve_font_files(IFontSource& src, const FontSpec& spec, std
                               (files.italic && same_ref(*files.bold_italic, *files.italic))))
         files.bold_italic.reset();
     for (const std::string& fam : spec.fallback) {
-        if (auto r = src.match(FontQuery{fam, Style::regular, 0})) files.fallback.push_back(*r);
+        if (auto r = readable(src.match(FontQuery{fam, Style::regular, 0}))) files.fallback.push_back(*r);
         else if (missing) missing->push_back(fam);
     }
     return files;

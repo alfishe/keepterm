@@ -63,9 +63,10 @@ public:
 std::unique_ptr<IFontSource> create_font_source();
 
 // Resolves a spec to files: the first installed family of spec.families, else the OS default
-// monospace; its bold / italic faces when installed; spec.fallback families as the user
-// fallback list. Families that were not found are appended to `missing` (for the missing-font
-// notice). Fails only when not even the default monospace family resolves.
+// monospace, else any other monospace family of the source; its bold / italic faces when
+// installed; spec.fallback families as the user fallback list. Only files that can be opened
+// count (font_file_readable). Families that were not found are appended to `missing` (for the
+// missing-font notice). Fails only when no monospace family resolves to a readable file.
 Result<FontFiles> resolve_font_files(IFontSource&, const FontSpec&, std::vector<std::string>* missing = nullptr);
 
 // ---------------------------------------------------------------- portable helpers
@@ -73,6 +74,9 @@ Result<FontFiles> resolve_font_files(IFontSource&, const FontSpec&, std::vector<
 // Index of the face whose PostScript name is `postscript` inside a font file (collections such
 // as Menlo.ttc), or 0 when not found or the file is not a collection.
 uint32_t face_index_for_postscript(const std::string& path, std::string_view postscript);
+
+// Whether the font data can be read: data in memory, or a file (UTF-8 path) that opens.
+bool font_file_readable(const FontFileRef&);
 
 // Case-insensitive ASCII comparison of family names.
 bool family_equal(std::string_view a, std::string_view b);

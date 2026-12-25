@@ -6,7 +6,7 @@ One native executable, with or without a GPU, for:
 
 - **Windows** 7 SP1, 10 and 11, Windows Server 2016 and newer (x64)
 - **macOS** 13 and newer (Apple silicon and Intel)
-- **Linux** x86_64 with glibc 2.28 or newer (RHEL 8, Debian 10, Ubuntu 18.10 and newer)
+- **Linux** x86_64 and arm64 with glibc 2.28 or newer (RHEL 8, Debian 10, Ubuntu 18.10 and newer)
 
 | Dark | Light |
 |---|---|
@@ -58,6 +58,8 @@ One native executable, with or without a GPU, for:
 | `keepterm-macOS-x86_64.dmg` | macOS 13+, Intel | POSIX pty | Metal, CPU |
 | `keepterm-Linux-x86_64.tar.gz` | Linux x86_64, glibc 2.28+ | POSIX pty | Vulkan, CPU |
 | `keepterm-Linux-x86_64.deb` | Debian, Ubuntu | POSIX pty | Vulkan, CPU |
+| `keepterm-Linux-arm64.tar.gz` | Linux arm64 (aarch64), glibc 2.28+ | POSIX pty | Vulkan, CPU |
+| `keepterm-Linux-arm64.deb` | Debian, Ubuntu, arm64 | POSIX pty | Vulkan, CPU |
 
 On Linux the GUI runs on X11, and on Wayland through Xwayland. `SHA256SUMS` lists the checksums. The builds are not signed yet:
 
@@ -82,7 +84,7 @@ On Windows, use a "x64 Native Tools" prompt of Visual Studio 2022. Packages: `cp
 
 - A native Wayland backend, OpenGL, Vulkan on Windows, LCD subpixel text.
 - Images in the terminal (sixel, kitty graphics), the kitty keyboard protocol.
-- Remote projects over SSH, Windows arm64, Linux arm64 packages, signed builds.
+- Remote projects over SSH, Windows arm64, signed builds.
 
 ## Credits and license
 

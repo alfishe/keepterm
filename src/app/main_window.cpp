@@ -121,8 +121,14 @@ constexpr size_t kHistory = 40;                            // sparkline samples
 
 std::string_view as_chars(std::u8string_view s) { return {reinterpret_cast<const char*>(s.data()), s.size()}; }
 
+std::string& start_errors() {
+    static std::string s;
+    return s;
+}
+
 bool fail(const char* what, const Error& e) {
     std::fprintf(stderr, "keepterm: %s: %s\n", what, e.what.c_str());
+    start_errors() += std::string(what) + ": " + e.what + "\n";
     return false;
 }
 
@@ -4823,14 +4829,7 @@ private:
     }
 
     text::FontSpec font_spec() const { return font_spec(default_pt_); }
-    text::FontSpec font_spec(float pt) const {
-        text::FontSpec spec;
-        spec.size_pt = pt;
-        if (!cfg_.font_family().empty()) spec.families.push_back(cfg_.font_family());
-        spec.fallback = cfg_.font_fallback();
-        spec.line_height = static_cast<float>(cfg_.font_line_height());
-        return spec;
-    }
+    text::FontSpec font_spec(float pt) const { return terminal_font_spec(cfg_, pt); }
 
     bool resolve_fonts() {
         std::vector<std::string> missing;
@@ -6151,7 +6150,9 @@ bool AppCore::open(std::optional<ws::WindowId> wid, std::optional<platform::DipR
     auto w = std::make_unique<MainWindow>(*this, wid, place);
     MainWindow* raw = w.get();
     owned.push_back(std::move(w));
+    start_errors().clear();   // the reasons of this window only
     if (raw->init()) return true;
+    if (rt) rt->audit().start_failed(last_start_error());
     windows.erase(std::remove(windows.begin(), windows.end(), raw), windows.end());
     // Destroyed later: init may have left callbacks that run on this turn of the loop.
     p.loop().post([this, raw] {
@@ -6280,6 +6281,67 @@ void AppCore::quick_closed(MainWindow* w) {
 }
 
 }  // namespace
+
+const std::string& last_start_error() { return start_errors(); }
+
+text::FontSpec terminal_font_spec(const config::Config& cfg, float pt) {
+    text::FontSpec spec;
+    spec.size_pt = pt;
+    if (!cfg.font_family().empty()) spec.families.push_back(cfg.font_family());
+    spec.fallback = cfg.font_fallback();
+    spec.line_height = static_cast<float>(cfg.font_line_height());
+    return spec;
+}
+
+bool check_start_fonts(const config::Config& cfg, std::FILE* out) {
+    auto fs = text::FontSystem::create();
+    if (!fs) {
+        std::fprintf(out, "error: fonts: %s\n", fs.error().what.c_str());
+        return false;
+    }
+    auto src = text::create_font_source();
+    (*fs)->set_font_source(src.get());
+    bool ok = true;
+    // One resolved family: its files, then a font set built from them as the window builds it.
+    auto check = [&](const char* what, const text::FontFiles& f, const text::FontSpec& spec) {
+        std::fprintf(out, "%s: %s\n", what, f.family.c_str());
+        auto line = [&](const char* role, const text::FontFileRef& r) {
+            const std::string face = r.face_index ? " #" + std::to_string(r.face_index) : std::string();
+            std::fprintf(out, "  %-12s %s%s%s\n", role, r.path.c_str(), face.c_str(), r.memory ? " (read into memory)" : "");
+        };
+        line("regular", f.regular);
+        if (f.bold) line("bold", *f.bold);
+        if (f.italic) line("italic", *f.italic);
+        if (f.bold_italic) line("bold italic", *f.bold_italic);
+        for (const text::FontFileRef& r : f.fallback) line("fallback", r);
+        auto set = (*fs)->font_set(spec, f, 1.0f, text::RenderMode::gray, text::native_point_scale());
+        if (!set) {
+            std::fprintf(out, "  error: %s\n", set.error().what.c_str());
+            ok = false;
+            return;
+        }
+        (*fs)->release(*set);
+    };
+    const text::FontSpec spec = terminal_font_spec(cfg, std::clamp(static_cast<float>(cfg.font_size()), kMinFontPt, kMaxFontPt));
+    std::vector<std::string> missing;
+    auto files = text::resolve_font_files(*src, spec, &missing);
+    for (const std::string& m : missing) std::fprintf(out, "warning: font family not found or not readable: %s\n", m.c_str());
+    if (files) {
+        check("terminal", *files, spec);
+    } else {
+        std::fprintf(out, "error: terminal font: %s\n", files.error().what.c_str());
+        ok = false;
+    }
+    if (auto uf = ui::resolve_ui_fonts(*src, cfg.ui_font(), cfg.ui_mono_font())) {
+        check("interface", uf->ui, text::FontSpec{});
+        check("interface mono", uf->mono, text::FontSpec{});
+    } else {
+        std::fprintf(out, "error: interface font: %s\n", uf.error().what.c_str());
+        ok = false;
+    }
+    std::fprintf(out, "%s\n", ok ? "ok" : "failed");
+    return ok;
+}
 
 int run_main_window(platform::IPlatform& p, MainWindowOptions opts) {
     AppCore core(p, std::move(opts));

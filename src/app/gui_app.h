@@ -18,6 +18,11 @@ namespace kt::app {
 // the shell's exit code when the shell ended the session, 0 when the window was closed.
 int gui_main(int argc, char** argv, int i);
 
+// `keepterm --font check [--config FILE] [--set KEY=VALUE]...`: the fonts a window would start
+// with, resolved and opened without a window (app/main_window.h check_start_fonts). Exit code 0
+// when they open, 1 when a window could not start, 2 for bad arguments.
+int font_check(int argc, char** argv, int i);
+
 // The usage lines of the GUI role (also part of `keepterm --help`).
 const char* gui_usage();
 

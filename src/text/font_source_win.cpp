@@ -6,6 +6,10 @@
 // DirectWrite only finds fonts here; FreeType rasterizes them.
 // Without dwrite.dll (or IDWriteFactory2 for fallback) the Windows font folders are scanned
 // with DirectoryFontIndex instead.
+// The system collection can name font files this process cannot open: Windows Terminal brings
+// Cascadia Mono in its app package, and after an update the font cache may still point into the
+// old package folder, which is left behind without access. Such files are skipped: the same face
+// from another file of the collection (C:\Windows\Fonts), else the font folders.
 #include "text/font_source.h"
 
 #include <windows.h>
@@ -68,17 +72,20 @@ bool ascii_only(std::wstring_view w) {
     return true;
 }
 
-// FontSystem opens paths with narrow file APIs; a path outside ASCII (a per-user font under a
-// non-ASCII profile name) is read here with the wide API and handed over as memory.
+// A path outside ASCII (a per-user font under a non-ASCII profile name) is read here with the
+// wide API and handed over as memory, for readers that open paths with narrow file APIs.
+// A file that cannot be opened gives nothing.
 std::optional<FontFileRef> ref_for_path(const std::wstring& path, uint32_t index) {
     FontFileRef ref;
     ref.face_index = index;
+    HANDLE h = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+                           OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (h == INVALID_HANDLE_VALUE) return std::nullopt;
     if (ascii_only(path)) {
+        CloseHandle(h);
         ref.path = narrow(path);
         return ref;
     }
-    HANDLE h = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
-    if (h == INVALID_HANDLE_VALUE) return std::nullopt;
     LARGE_INTEGER size{};
     std::optional<FontFileRef> out;
     if (GetFileSizeEx(h, &size) && size.QuadPart > 0 && size.QuadPart <= (LONGLONG{256} << 20)) {
@@ -122,6 +129,24 @@ std::optional<FontFileRef> ref_of_font(IDWriteFont* font) {
         if (f) f->Release();
     }
     return out;
+}
+
+// The face of `font` from a file this process can read: the font's own file, else the same
+// weight, stretch and style from another file of its family (the family installed twice).
+std::optional<FontFileRef> readable_ref(IDWriteFont* font) {
+    if (auto r = ref_of_font(font)) return r;
+    Com<IDWriteFontFamily> fam;
+    if (FAILED(font->GetFontFamily(fam.put()))) return std::nullopt;
+    const UINT32 n = fam->GetFontCount();
+    for (UINT32 i = 0; i < n; ++i) {
+        Com<IDWriteFont> other;
+        if (FAILED(fam->GetFont(i, other.put()))) continue;
+        if (other->GetWeight() != font->GetWeight() || other->GetStretch() != font->GetStretch() ||
+            other->GetStyle() != font->GetStyle() || other->GetSimulations() != DWRITE_FONT_SIMULATIONS_NONE)
+            continue;
+        if (auto r = ref_of_font(other.get())) return r;
+    }
+    return std::nullopt;
 }
 
 std::string family_name(IDWriteFontFamily* fam) {
@@ -243,11 +268,17 @@ public:
             FontFamilyInfo info;
             info.name = family_name(fam.get());
             if (info.name.empty()) continue;
-            Com<IDWriteFont> font;
-            Com<IDWriteFont1> font1;
-            if (fam->GetFontCount() > 0 && SUCCEEDED(fam->GetFont(0, font.put())) &&
-                SUCCEEDED(font->QueryInterface(__uuidof(IDWriteFont1), reinterpret_cast<void**>(font1.put()))))
-                info.monospace = font1->IsMonospacedFont() != FALSE;
+            // The first font of the family that DirectWrite can open (one in a file it cannot
+            // read fails with DWRITE_E_FILEACCESS).
+            const UINT32 count = fam->GetFontCount();
+            for (UINT32 k = 0; k < count; ++k) {
+                Com<IDWriteFont> font;
+                Com<IDWriteFont1> font1;
+                if (FAILED(fam->GetFont(k, font.put())) || !font) continue;
+                if (SUCCEEDED(font->QueryInterface(__uuidof(IDWriteFont1), reinterpret_cast<void**>(font1.put()))))
+                    info.monospace = font1->IsMonospacedFont() != FALSE;
+                break;
+            }
             out.push_back(std::move(info));
         }
         return out;
@@ -259,23 +290,60 @@ public:
         if (!find_family(family, fam)) return std::nullopt;
         const bool want_bold = q.style == Style::bold || q.style == Style::bold_italic;
         const bool want_italic = q.style == Style::italic || q.style == Style::bold_italic;
-        Com<IDWriteFont> font;
         // DirectWrite weights are the CSS scale (font.weight).
         const auto weight = q.weight != 0     ? static_cast<DWRITE_FONT_WEIGHT>(q.weight)
                             : want_bold ? DWRITE_FONT_WEIGHT_BOLD
                                         : DWRITE_FONT_WEIGHT_NORMAL;
-        if (FAILED(fam->GetFirstMatchingFont(weight, DWRITE_FONT_STRETCH_NORMAL,
-                                             want_italic ? DWRITE_FONT_STYLE_ITALIC : DWRITE_FONT_STYLE_NORMAL, font.put())))
-            return std::nullopt;
         // A simulated or mismatched face means the family has no such style: FreeType synthesizes.
-        if (font->GetSimulations() != DWRITE_FONT_SIMULATIONS_NONE) return std::nullopt;
-        if (q.weight != 0) {
-            if (std::abs(static_cast<int>(font->GetWeight()) - static_cast<int>(q.weight)) > 150) return std::nullopt;
-        } else if ((font->GetWeight() >= DWRITE_FONT_WEIGHT_SEMI_BOLD) != want_bold) {
-            return std::nullopt;
+        auto fits = [&](IDWriteFont* f) {
+            if (f->GetSimulations() != DWRITE_FONT_SIMULATIONS_NONE) return false;
+            if (q.weight != 0) {
+                if (std::abs(static_cast<int>(f->GetWeight()) - static_cast<int>(q.weight)) > 150) return false;
+            } else if ((f->GetWeight() >= DWRITE_FONT_WEIGHT_SEMI_BOLD) != want_bold) {
+                return false;
+            }
+            return (f->GetStyle() != DWRITE_FONT_STYLE_NORMAL) == want_italic;
+        };
+        Com<IDWriteFont> font;
+        if (SUCCEEDED(fam->GetFirstMatchingFont(weight, DWRITE_FONT_STRETCH_NORMAL,
+                                                want_italic ? DWRITE_FONT_STYLE_ITALIC : DWRITE_FONT_STYLE_NORMAL, font.put()))) {
+            if (!fits(font.get())) return std::nullopt;
+            if (auto r = ref_of_font(font.get())) return r;
         }
-        if ((font->GetStyle() != DWRITE_FONT_STYLE_NORMAL) != want_italic) return std::nullopt;
-        return ref_of_font(font.get());
+        // DirectWrite's pick cannot be read, or it failed on that file (DWRITE_E_FILEACCESS): the
+        // nearest fitting face of the family whose file opens, normal width first.
+        struct Candidate {
+            int score;
+            UINT32 index;
+        };
+        std::vector<Candidate> cands;
+        bool unreadable = false;
+        const UINT32 n = fam->GetFontCount();
+        for (UINT32 i = 0; i < n; ++i) {
+            Com<IDWriteFont> f;
+            if (FAILED(fam->GetFont(i, f.put())) || !f) {
+                unreadable = true;
+                continue;
+            }
+            if (!fits(f.get())) continue;
+            const int score = (f->GetStretch() != DWRITE_FONT_STRETCH_NORMAL ? 10000 : 0) +
+                              std::abs(static_cast<int>(f->GetWeight()) - static_cast<int>(weight));
+            cands.push_back(Candidate{score, i});
+        }
+        std::stable_sort(cands.begin(), cands.end(), [](const Candidate& a, const Candidate& b) { return a.score < b.score; });
+        for (const Candidate& c : cands) {
+            Com<IDWriteFont> f;
+            if (FAILED(fam->GetFont(c.index, f.put())) || !f) continue;
+            if (auto r = ref_of_font(f.get())) return r;
+            unreadable = true;
+        }
+        if (!unreadable) return std::nullopt;
+        // The family is there but none of its files for this face can be read: the font
+        // folders, scanned once.
+        if (!index_) index_ = make_directory_index();
+        FontQuery dq = q;
+        dq.family = family;
+        return index_->match(dq);
     }
 
     std::vector<FontFileRef> fallback_for(char32_t cp, const FontQuery& base, std::string_view lang) override {
@@ -316,7 +384,7 @@ public:
             return out;
         BOOL has = FALSE;
         if (FAILED(font->HasCharacter(static_cast<UINT32>(cp), &has)) || !has) return out;
-        if (auto ref = ref_of_font(font.get())) out.push_back(std::move(*ref));
+        if (auto ref = readable_ref(font.get())) out.push_back(std::move(*ref));
         return out;
     }
 

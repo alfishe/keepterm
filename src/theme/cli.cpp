@@ -186,7 +186,7 @@ int show_theme(const Common& c) {
 
 const char* cli_usage() {
     return "       keepterm --theme list [--profile NAME] | --theme show NAME [--toml] [--color|--no-color]\n"
-           "       keepterm --font list [--all]\n";
+           "       keepterm --font list [--all] | --font check [--config FILE] [--set KEY=VALUE]...\n";
 }
 
 int theme_cli(int argc, char** argv, int i) {

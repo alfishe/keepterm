@@ -11,6 +11,12 @@
 #include "session/os.h"
 #include "render/render_select.h"
 
+#ifdef _WIN32
+#include <windows.h>
+
+#include "platform_gui/utf.h"
+#endif
+
 namespace kt::app {
 
 namespace {
@@ -22,11 +28,42 @@ int usage() {
     return 2;
 }
 
+// Started from Explorer, keepterm has no console (main frees the one Windows gave it), so a
+// window that could not be set up ended the process without a word. Say why in a message box
+// then; with a console, stderr has said it.
+void report_start_failure(const std::string& why) {
+#ifdef _WIN32
+    if (::GetConsoleWindow() != nullptr) return;
+    std::string text = "keepterm could not start.\n\n";
+    text += why.empty() ? std::string("Run keepterm --verbose in a terminal for details.") : why;
+    const std::u16string w = platform::detail::utf8_to_utf16(std::u8string_view(reinterpret_cast<const char8_t*>(text.data()), text.size()));
+    ::MessageBoxW(nullptr, reinterpret_cast<const wchar_t*>(w.c_str()), L"keepterm", MB_OK | MB_ICONERROR | MB_SETFOREGROUND);
+#else
+    (void)why;
+#endif
+}
+
 }  // namespace
 
 const char* gui_usage() {
     return "usage: keepterm [--gui] [--local | --clean] [--font-size PT] [--config FILE] [--set KEY=VALUE]...\n"
            "                [--renderer NAME] [--allow-software-adapter] [--verbose] [-- <program> [args...]]\n";
+}
+
+int font_check(int argc, char** argv, int i) {
+    GuiOptions g;
+    for (; i < argc; ++i) {
+        const std::string_view a = argv[i];
+        if (a == "--config" && i + 1 < argc) {
+            g.config = argv[++i];
+        } else if (a == "--set" && i + 1 < argc) {
+            g.sets.emplace_back(argv[++i]);
+        } else {
+            std::fputs("usage: keepterm --font check [--config FILE] [--set KEY=VALUE]...\n", stderr);
+            return 2;
+        }
+    }
+    return check_start_fonts(config::Config::load(g.load_options()), stdout) ? 0 : 1;
 }
 
 int gui_main(int argc, char** argv, int i) {
@@ -88,7 +125,9 @@ int gui_main(int argc, char** argv, int i) {
         std::fprintf(stderr, "keepterm: no display: %s\n", p.error().what.c_str());
         return 1;
     }
-    return run_main_window(**p, std::move(opts));
+    const int rc = run_main_window(**p, std::move(opts));
+    if (rc == 127) report_start_failure(last_start_error());
+    return rc;
 }
 
 }  // namespace kt::app
