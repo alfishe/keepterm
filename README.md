@@ -61,10 +61,26 @@ One native executable, with or without a GPU, for:
 | `keepterm-Linux-arm64.tar.gz` | Linux arm64 (aarch64), glibc 2.28+ | POSIX pty | Vulkan, CPU |
 | `keepterm-Linux-arm64.deb` | Debian, Ubuntu, arm64 | POSIX pty | Vulkan, CPU |
 
-On Linux the GUI runs on X11, and on Wayland through Xwayland. `SHA256SUMS` lists the checksums. The builds are not signed yet:
+On Linux the GUI runs on X11 and natively on Wayland: it uses the session's display server (`WAYLAND_DISPLAY`, else `DISPLAY`). `SHA256SUMS` lists the checksums. The builds are not signed yet:
 
 - **macOS:** System Settings → Privacy & Security → "Open Anyway", or `xattr -dr com.apple.quarantine /Applications/keepterm.app`.
 - **Windows:** SmartScreen may warn: "More info" → "Run anyway".
+
+## Crash reports
+
+When a keepterm process crashes, it writes a report before it ends and prints the same text to stderr:
+`crash-<time>-<pid>.txt` in the `crashes` folder of keepterm's logs (Linux `~/.local/state/keepterm/logs`,
+macOS `~/Library/Logs/keepterm`, Windows `%LOCALAPPDATA%\keepterm\logs`; on Windows a minidump `.dmp` beside it).
+It holds the version, the signal or exception, registers, the stack and the loaded modules with their build ids,
+no terminal contents. The release binaries carry no symbols; each release has `keepterm-<os>-<arch>-symbols`
+beside the packages, and
+
+```
+tools/symbolicate.py crash-<time>-<pid>.txt --symbols <unpacked symbols folder>
+```
+
+names the functions and source lines (llvm-symbolizer, or addr2line on Linux and atos on macOS). Attach the
+report to an issue; the dump only on request (it holds memory of the process).
 
 ## Building from source
 
@@ -82,7 +98,7 @@ On Windows, use a "x64 Native Tools" prompt of Visual Studio 2022. Packages: `cp
 
 ## Not there yet
 
-- A native Wayland backend, OpenGL, Vulkan on Windows, LCD subpixel text.
+- OpenGL, Vulkan on Windows, LCD subpixel text.
 - Images in the terminal (sixel, kitty graphics), the kitty keyboard protocol.
 - Remote projects over SSH, Windows arm64, signed builds.
 

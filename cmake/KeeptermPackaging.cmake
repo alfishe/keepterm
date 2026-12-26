@@ -158,4 +158,46 @@ elseif(WIN32)
 else()
     set(CPACK_GENERATOR "TGZ;DEB")
 endif()
+# The symbols of this build (KT_SYMBOLS): keepterm-<os>-<arch>-symbols.{tar.gz,zip} beside the
+# packages, from the unstripped binaries of the build tree (CPack strips its own copies).
+#   Linux    <binary>.debug       objcopy --only-keep-debug (the build id matches the package's)
+#   macOS    <binary>.dSYM        dsymutil (the UUID matches)
+#   Windows  <binary>.exe + .pdb  the image itself too: tools/symbolicate.py reads its base
+if(KT_SYMBOLS)
+    set(kt_sym_name "${KT_PACKAGE_NAME}-symbols")
+    set(kt_sym_root "${CMAKE_BINARY_DIR}/symbols")
+    set(kt_sym_dir "${kt_sym_root}/${kt_sym_name}")
+    set(kt_sym_bins keepterm keepterm-mcp)
+    if(TARGET keepterm-conhost)
+        list(APPEND kt_sym_bins keepterm-conhost)
+    endif()
+    set(kt_sym_cmds "")
+    foreach(t IN LISTS kt_sym_bins)
+        if(APPLE)
+            list(APPEND kt_sym_cmds COMMAND dsymutil "$<TARGET_FILE:${t}>" -o "${kt_sym_dir}/${t}.dSYM")
+        elseif(WIN32)
+            list(APPEND kt_sym_cmds COMMAND "${CMAKE_COMMAND}" -E copy "$<TARGET_FILE:${t}>" "$<TARGET_PDB_FILE:${t}>"
+                "${kt_sym_dir}")
+        else()
+            list(APPEND kt_sym_cmds COMMAND "${CMAKE_OBJCOPY}" --only-keep-debug "$<TARGET_FILE:${t}>"
+                "${kt_sym_dir}/${t}.debug")
+        endif()
+    endforeach()
+    if(WIN32)
+        set(kt_sym_pkg "${CMAKE_BINARY_DIR}/packages/${kt_sym_name}.zip")
+        set(kt_sym_tar cf "${kt_sym_pkg}" --format=zip)
+    else()
+        set(kt_sym_pkg "${CMAKE_BINARY_DIR}/packages/${kt_sym_name}.tar.gz")
+        set(kt_sym_tar czf "${kt_sym_pkg}")
+    endif()
+    add_custom_target(kt_symbols
+        COMMAND "${CMAKE_COMMAND}" -E rm -rf "${kt_sym_dir}"
+        COMMAND "${CMAKE_COMMAND}" -E make_directory "${kt_sym_dir}" "${CMAKE_BINARY_DIR}/packages"
+        ${kt_sym_cmds}
+        COMMAND "${CMAKE_COMMAND}" -E chdir "${kt_sym_root}" "${CMAKE_COMMAND}" -E tar ${kt_sym_tar} "${kt_sym_name}"
+        DEPENDS ${kt_sym_bins}
+        COMMENT "Symbols package ${kt_sym_pkg}"
+        VERBATIM)
+endif()
+
 include(CPack)

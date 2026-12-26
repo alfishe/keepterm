@@ -34,6 +34,26 @@ if(NOT MSVC)
     add_compile_options(-fvisibility=hidden)
 endif()
 
+# A GNU build id in every Linux binary: crash reports name it, tools/symbolicate.py matches the
+# symbol files by it.
+if(UNIX AND NOT APPLE)
+    add_link_options(-Wl,--build-id=sha1)
+endif()
+
+# KT_SYMBOLS: function names and line tables (not full debug info: no types, no variables), so
+# that the symbols package stays small. MSVC: debug info in the objects (/Z7, no PDB server for
+# parallel builds), a PDB from the linker named without a local path (/PDBALTPATH).
+if(KT_SYMBOLS)
+    if(MSVC)
+        add_compile_options(/Z7)
+        add_link_options(/DEBUG:FULL /PDBALTPATH:%_PDB% /OPT:REF /OPT:ICF /INCREMENTAL:NO)
+    elseif(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+        add_compile_options(-gline-tables-only)
+    else()
+        add_compile_options(-g1)
+    endif()
+endif()
+
 if(KT_LTO)
     include(CheckIPOSupported)
     check_ipo_supported(RESULT kt_ipo_ok OUTPUT kt_ipo_msg)

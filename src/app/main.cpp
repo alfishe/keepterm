@@ -32,6 +32,7 @@
 #include <vector>
 
 #include "base/log.h"
+#include "session/crash_reports.h"
 #include "config/cli.h"
 #include "pty/pty.h"
 #include "agents/limits_probe.h"
@@ -277,10 +278,28 @@ static int agent_limits(const char* agent) {
     return 0;
 }
 
+// Which keepterm process this is, for its crash reports: the GUI, or the first argument.
+static std::string process_role(int argc, char** argv) {
+#ifdef KT_HAVE_GUI
+    if (argc < 2 || is_gui_flag(argv[1])) return "gui";
+#endif
+    if (argc < 2) return "cli";
+    std::string_view a = argv[1];
+    while (!a.empty() && a.front() == '-') a.remove_prefix(1);
+    return std::string(a.substr(0, 40));
+}
+
 int main(int argc, char** argv) {
 #ifdef _WIN32
     argv = utf8_argv(argc, argv);
 #endif
+    {
+        const std::string_view first = argc >= 2 ? std::string_view(argv[1]) : std::string_view();
+        // Every keepterm process reports its crashes (session/crash_reports.h), but the ones
+        // that only print and exit.
+        if (first != "--version" && first != "--help" && first != "-h")
+            kt::session::install_crash_reports(process_role(argc, argv), kVersion);
+    }
 #ifdef KT_HAVE_GUI
     if (argc < 2 || is_gui_flag(argv[1])) {
 #ifdef _WIN32

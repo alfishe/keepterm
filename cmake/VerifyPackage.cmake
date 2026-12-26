@@ -8,7 +8,10 @@
 # PACKAGE: keepterm-<OS>-<arch>.{tar.gz,deb,dmg,zip}. GLIBC_MAX (Linux): the newest glibc symbol
 # version the binaries may need. KIND (linux, macos, windows) overrides the layout the file
 # extension implies (the CTest check packs the macOS bundle as .tar.gz: no dmg mount needed).
-# ALLOW_PDB: a Windows debug build (CTest in Debug trees) may point to its PDB.
+# ALLOW_PDB: a Windows debug build (CTest in Debug trees) may point to its PDB by any path; a
+# release names it by file name only.
+# SYMBOLS: the symbols package of the same build (keepterm-<os>-<arch>-symbols.{tar.gz,zip}): a
+# crash of the packaged keepterm must resolve into its functions with it.
 # ARCH (macOS): the one architecture each binary must carry
 # (one package per architecture).
 # FONT_CHECK (default ON): `keepterm --font check` from the unpacked folder must pass: the fonts a
@@ -266,8 +269,15 @@ foreach(e IN LISTS exes)
                 problem("${e} needs the VC++ runtime: ${CMAKE_MATCH_0}")
             endif()
             execute_process(COMMAND "${DUMPBIN}" /nologo /headers "${b}" OUTPUT_VARIABLE hdr)
-            if(NOT ALLOW_PDB AND hdr MATCHES "Debug Directories[^\n]*\n[^\n]*\n[^\n]*\n[^\n]*cv[^\n]*\\.pdb")
-                problem("${e} points to a PDB (not a release build)")
+            # A release names its PDB by file name only (/PDBALTPATH: the symbols package holds
+            # it); a local path would publish the build machine's folders.
+            if(NOT ALLOW_PDB AND hdr MATCHES "Format: RSDS, [^\n]*, ([^\n]*\\.pdb)")
+                set(pdb_name "${CMAKE_MATCH_1}")
+                if(pdb_name MATCHES "[:/]" OR pdb_name MATCHES "\\\\")
+                    # (problem() is a macro: its text is parsed again, a backslash would be an escape.)
+                    string(REPLACE "\\" "/" pdb_name "${pdb_name}")
+                    problem("${e} names its PDB by a local path: ${pdb_name}")
+                endif()
             endif()
             ok("${e}: static CRT")
         else()
@@ -275,6 +285,33 @@ foreach(e IN LISTS exes)
         endif()
     endif()
 endforeach()
+
+# ------------------------------------------------------------------------------ symbols
+# SYMBOLS: the keepterm-<os>-<arch>-symbols package of the same build. A crash of the packaged
+# keepterm must resolve into its functions with it (tools/check_symbols.py).
+if(SYMBOLS)
+    if(NOT EXISTS "${SYMBOLS}")
+        problem("SYMBOLS not found: ${SYMBOLS}")
+    else()
+        set(sym_work "${work}/symbols")
+        file(ARCHIVE_EXTRACT INPUT "${SYMBOLS}" DESTINATION "${sym_work}")
+        get_filename_component(sym_name "${SYMBOLS}" NAME)
+        string(REGEX REPLACE "\\.(tar\\.gz|zip)$" "" sym_name "${sym_name}")
+        find_program(kt_python NAMES python3 python)
+        if(NOT kt_python)
+            problem("no python3 for tools/check_symbols.py")
+        else()
+            execute_process(COMMAND "${kt_python}" -B "${CMAKE_CURRENT_LIST_DIR}/../tools/check_symbols.py" "${main}"
+                    "${sym_work}/${sym_name}"
+                OUTPUT_VARIABLE out ERROR_VARIABLE err RESULT_VARIABLE rc TIMEOUT 600)
+            if(NOT rc EQUAL 0)
+                problem("the crash report of ${main_exe} does not resolve with ${sym_name}:\n${out}${err}")
+            else()
+                ok("${main_exe}: a crash report resolves with ${sym_name}")
+            endif()
+        endif()
+    endif()
+endif()
 
 # ------------------------------------------------------------------------------ macOS bundle
 if(kind STREQUAL "macos" AND EXISTS "${app}/Contents/Info.plist")

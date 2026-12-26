@@ -3,6 +3,10 @@
 option(KT_WERROR "Treat warnings as errors" OFF)
 option(KT_LTO "Enable link-time optimization in release builds" OFF)
 option(KT_FAULTS "Compile fault injection points" OFF)
+# Crash reports name functions and lines only with the symbols of the exact build: line tables
+# in every object, split off into keepterm-<os>-<arch>-symbols (target kt_symbols). The release
+# builds set it; the packaged binaries stay stripped.
+option(KT_SYMBOLS "Line tables for crash reports, split into a symbols package (kt_symbols)" OFF)
 # The tests are not part of every source tree (the published sources leave them out).
 if(EXISTS "${PROJECT_SOURCE_DIR}/tests/CMakeLists.txt")
     option(KT_BUILD_TESTS "Build test targets" ON)

@@ -266,10 +266,13 @@ Result<Paths> paths() {
     p.runtime = slashes(p.runtime);
     p.run_sessions = p.runtime + "\\sessions";
     p.state = env("KEEPTERM_STATE_DIR");
+    // A state folder of its own (tests, a second instance) keeps its logs too, as on POSIX: the
+    // crash reports of a test must not land in the user's logs.
+    const bool own_state = !p.state.empty();
     if (p.state.empty()) p.state = platform_dir(platform::paths::Kind::state, "state");
     p.state = slashes(p.state);
     p.state_sessions = p.state + "\\sessions";
-    p.logs = platform_dir(platform::paths::Kind::logs, "logs");
+    p.logs = own_state ? p.state + "\\logs" : platform_dir(platform::paths::Kind::logs, "logs");
     for (const std::string* d : {&p.runtime, &p.run_sessions, &p.state, &p.state_sessions}) {
         if (auto r = mkdir_p(*d); !r) return Unexpected(r.error());
     }

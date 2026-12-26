@@ -118,7 +118,7 @@ jobs:
       - name: Configure
         run: |
           cmake -S . -B build -DCMAKE_BUILD_TYPE=${{ env.BUILD_TYPE }} -DKT_BUILD_TESTS=OFF -DKT_WERROR=ON \
-            -DKT_PACKAGE_VERSION=${{ needs.metadata.outputs.package-version }}
+            -DKT_SYMBOLS=ON -DKT_PACKAGE_VERSION=${{ needs.metadata.outputs.package-version }}
 
       - name: Build
         run: cmake --build build --parallel "$(nproc)"
@@ -127,11 +127,18 @@ jobs:
         working-directory: build
         run: cpack -G "TGZ;DEB"
 
+      # The symbols of this build (crash reports: tools/symbolicate.py), from the unstripped tree.
+      - name: Package symbols
+        run: cmake --build build --target kt_symbols
+
+      # SYMBOLS: a crash of the packaged keepterm resolves into its functions with the symbols
+      # package (tools/check_symbols.py).
       - name: Verify packages
         run: |
           for p in build/packages/keepterm-Linux-${{ matrix.arch }}.tar.gz build/packages/keepterm-Linux-${{ matrix.arch }}.deb; do
             cmake -DPACKAGE="$PWD/$p" -DVERSION=${{ needs.metadata.outputs.version }} \
-              -DGLIBC_MAX=${{ env.GLIBC_MAX }} -DFONT_CHECK=OFF -P cmake/VerifyPackage.cmake
+              -DGLIBC_MAX=${{ env.GLIBC_MAX }} -DFONT_CHECK=OFF \
+              -DSYMBOLS="$PWD/build/packages/keepterm-Linux-${{ matrix.arch }}-symbols.tar.gz" -P cmake/VerifyPackage.cmake
           done
 
       - name: Upload tar.gz
@@ -148,6 +155,15 @@ jobs:
         with:
           name: keepterm-Linux-${{ matrix.arch }}.deb
           path: build/packages/keepterm-Linux-${{ matrix.arch }}.deb
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
+
+      - name: Upload symbols
+        uses: actions/upload-artifact@v7
+        with:
+          name: keepterm-Linux-${{ matrix.arch }}-symbols.tar.gz
+          path: build/packages/keepterm-Linux-${{ matrix.arch }}-symbols.tar.gz
           if-no-files-found: error
           retention-days: 7
           compression-level: 0
@@ -273,7 +289,7 @@ jobs:
         shell: bash
         run: |
           cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=${{ env.BUILD_TYPE }} -DKT_BUILD_TESTS=OFF -DKT_WERROR=ON \
-            -DKT_PACKAGE_VERSION=${{ needs.metadata.outputs.package-version }}
+            -DKT_SYMBOLS=ON -DKT_PACKAGE_VERSION=${{ needs.metadata.outputs.package-version }}
 
       - name: Build
         shell: bash
@@ -284,19 +300,33 @@ jobs:
         working-directory: build
         run: cpack -G ZIP
 
+      - name: Package symbols
+        shell: bash
+        run: cmake --build build --target kt_symbols
+
       # dumpbin (the MSVC shell) checks the imports: no VC++ runtime DLL. The unpacked
       # keepterm.exe runs --version, --font check and --start-check (the runner has a desktop).
       - name: Verify package
         shell: bash
         run: |
           cmake -DPACKAGE="$PWD/build/packages/keepterm-Windows-x86_64.zip" \
-            -DVERSION=${{ needs.metadata.outputs.version }} -DSTART_CHECK=ON -P cmake/VerifyPackage.cmake
+            -DVERSION=${{ needs.metadata.outputs.version }} -DSTART_CHECK=ON \
+            -DSYMBOLS="$PWD/build/packages/keepterm-Windows-x86_64-symbols.zip" -P cmake/VerifyPackage.cmake
 
       - name: Upload package
         uses: actions/upload-artifact@v7
         with:
           name: keepterm-Windows-x86_64.zip
           path: build/packages/keepterm-Windows-x86_64.zip
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
+
+      - name: Upload symbols
+        uses: actions/upload-artifact@v7
+        with:
+          name: keepterm-Windows-x86_64-symbols.zip
+          path: build/packages/keepterm-Windows-x86_64-symbols.zip
           if-no-files-found: error
           retention-days: 7
           compression-level: 0
@@ -328,7 +358,7 @@ jobs:
           cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=${{ env.BUILD_TYPE }} -DKT_BUILD_TESTS=OFF -DKT_WERROR=ON \
             -DCMAKE_OSX_ARCHITECTURES=${{ matrix.arch }} \
             -DCMAKE_OSX_DEPLOYMENT_TARGET=${{ env.MACOS_DEPLOYMENT_TARGET }} \
-            -DKT_PACKAGE_VERSION=${{ needs.metadata.outputs.package-version }}
+            -DKT_SYMBOLS=ON -DKT_PACKAGE_VERSION=${{ needs.metadata.outputs.package-version }}
 
       - name: Build
         run: cmake --build build --parallel
@@ -337,17 +367,30 @@ jobs:
         working-directory: build
         run: cpack -G DragNDrop
 
+      - name: Package symbols
+        run: cmake --build build --target kt_symbols
+
       - name: Verify package
         run: |
           cmake -DPACKAGE="$PWD/build/packages/keepterm-macOS-${{ matrix.arch }}.dmg" \
             -DVERSION=${{ needs.metadata.outputs.version }} -DARCH=${{ matrix.arch }} \
-            -DMINOS=${{ env.MACOS_DEPLOYMENT_TARGET }} -DSTART_CHECK=ON -P cmake/VerifyPackage.cmake
+            -DMINOS=${{ env.MACOS_DEPLOYMENT_TARGET }} -DSTART_CHECK=ON \
+            -DSYMBOLS="$PWD/build/packages/keepterm-macOS-${{ matrix.arch }}-symbols.tar.gz" -P cmake/VerifyPackage.cmake
 
       - name: Upload package
         uses: actions/upload-artifact@v7
         with:
           name: keepterm-macOS-${{ matrix.arch }}.dmg
           path: build/packages/keepterm-macOS-${{ matrix.arch }}.dmg
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
+
+      - name: Upload symbols
+        uses: actions/upload-artifact@v7
+        with:
+          name: keepterm-macOS-${{ matrix.arch }}-symbols.tar.gz
+          path: build/packages/keepterm-macOS-${{ matrix.arch }}-symbols.tar.gz
           if-no-files-found: error
           retention-days: 7
           compression-level: 0
@@ -402,6 +445,8 @@ jobs:
           | macOS 13+, Apple Silicon | `keepterm-macOS-arm64.dmg` |
           | macOS 13+, Intel | `keepterm-macOS-x86_64.dmg` |
           | Windows 7 SP1, 10, 11, Windows Server 2016 and newer, x86_64 | `keepterm-Windows-x86_64.zip` |
+
+          `keepterm-<os>-<arch>-symbols` hold the symbols of these builds, for crash reports only (not needed to run keepterm): a crash writes `crash-<time>-<pid>.txt` into the `crashes` folder of keepterm's logs, and `tools/symbolicate.py <report> --symbols <unpacked symbols>` names the functions and lines.
 
           Nothing else needs to be installed. The Linux tar.gz unpacks anywhere: `bin/keepterm` runs from there (`share/` holds the desktop file, icons and shell completions).
 

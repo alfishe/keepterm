@@ -21,6 +21,8 @@
 #include <string>
 #include <vector>
 
+#include "session/crash_reports.h"
+
 #ifdef _WIN32
 #include <fcntl.h>
 #include <io.h>
@@ -121,6 +123,7 @@ void emit(const std::string& line) {
 }  // namespace
 
 int main(int argc, char** argv) {
+    kt::session::install_crash_reports("mcp", KT_VERSION);
 #ifdef _WIN32
     (void)_setmode(_fileno(stdin), _O_BINARY);
     (void)_setmode(_fileno(stdout), _O_BINARY);

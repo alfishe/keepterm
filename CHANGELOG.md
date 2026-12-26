@@ -7,6 +7,17 @@ start a new empty `[Unreleased]`, and push the tag `vX.Y.Z`.
 
 ## [Unreleased]
 
+## [0.4.4] - 2026-12-25
+
+- **Crash reports on every platform.** A keepterm process that crashes (a bad memory access, an illegal
+  instruction, an abort, an uncaught exception, a stack overflow) writes `crash-<time>-<pid>.txt` into the
+  `crashes` folder of its logs and prints it to stderr: version, the signal or exception, registers, the stack
+  and the loaded modules with their build ids; on Windows also a minidump. The process then ends as before
+  (core dumps keep working). Every release carries `keepterm-<os>-<arch>-symbols` beside the packages, and
+  `tools/symbolicate.py` turns a report into functions and source lines with them.
+- Windows: with `KEEPTERM_STATE_DIR` set, the logs go into its `logs` folder too, as on Linux and macOS.
+- README: Linux runs natively on Wayland (since 0.4.2), not through Xwayland.
+
 ## [0.4.3] - 2026-12-25
 
 - **Linux: closing Settings no longer crashes keepterm on NVIDIA under Wayland.** Every window had its own

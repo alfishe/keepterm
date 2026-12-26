@@ -10,7 +10,10 @@ kt_module(kt_base
     base/error.cpp
     base/crc32c.cpp
     base/log.cpp
-    base/fault.cpp)
+    base/fault.cpp
+    base/crash.cpp
+    base/crash_posix.cpp
+    base/crash_win.cpp)
 
 if(WIN32)
     kt_module(kt_platform_core platform/random_win.cpp
@@ -82,6 +85,7 @@ else()
 endif()
 kt_module(kt_session
     ${kt_session_os}
+    session/crash_reports.cpp
     session/registry.cpp
     session/suspend.cpp
     session/client.cpp
@@ -126,6 +130,7 @@ kt_win_resources(keepterm "keepterm terminal")
 # keepterm-mcp: the stdio bridge an agent's MCP client starts; next to keepterm.
 add_executable(keepterm-mcp mcp_bridge/main.cpp)
 target_link_libraries(keepterm-mcp PRIVATE kt_session)
+target_compile_definitions(keepterm-mcp PRIVATE KT_VERSION="${PROJECT_VERSION}")
 kt_set_warnings(keepterm-mcp)
 kt_win_resources(keepterm-mcp "keepterm MCP bridge")
 add_dependencies(keepterm keepterm-mcp)
