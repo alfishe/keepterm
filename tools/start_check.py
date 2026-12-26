@@ -67,6 +67,63 @@ def stop(procs):
             p.wait()
 
 
+def leftovers(runtime):
+    # This user's processes that still run with this run's runtime folder: keepterm's session hosts
+    # (they outlive the window by design) and their shells. Linux only, as this tool.
+    found = []
+    me = os.getuid()
+    for d in os.listdir("/proc"):
+        if not d.isdigit() or int(d) == os.getpid():
+            continue
+        try:
+            if os.stat("/proc/" + d).st_uid != me:
+                continue
+            with open("/proc/%s/environ" % d, "rb") as f:
+                env = f.read().split(b"\0")
+            if ("XDG_RUNTIME_DIR=" + runtime).encode() not in env:
+                continue
+            with open("/proc/%s/cmdline" % d, "rb") as f:
+                cmd = f.read().replace(b"\0", b" ").decode(errors="replace").strip()
+            found.append((int(d), cmd))
+        except OSError:
+            continue
+    return found
+
+
+def end_leftovers(runtime):
+    # Ends what leftovers() finds (TERM, then KILL) and returns one line per process.
+    found = leftovers(runtime)
+    for pid, _ in found:
+        try:
+            os.kill(pid, signal.SIGTERM)
+        except OSError:
+            pass
+    deadline = time.monotonic() + 3
+    while time.monotonic() < deadline and leftovers(runtime):
+        time.sleep(0.1)
+    for pid, _ in leftovers(runtime):
+        try:
+            os.kill(pid, signal.SIGKILL)
+        except OSError:
+            pass
+    lines = ["%d %s" % (pid, cmd[:160]) for pid, cmd in found]
+    # FUSE mounts under the run's folders (gvfsd-fuse, the document portal): unmounted lazily, else
+    # the folders cannot be removed.
+    root = os.path.dirname(runtime)
+    try:
+        with open("/proc/self/mountinfo") as f:
+            mounts = [l.split()[4] for l in f]
+    except OSError:
+        mounts = []
+    for m in sorted((m for m in mounts if m == root or m.startswith(root + "/")), reverse=True):
+        for tool in ("fusermount3", "fusermount"):
+            if shutil.which(tool) and subprocess.call([tool, "-u", "-z", m], stdout=subprocess.DEVNULL,
+                                                      stderr=subprocess.DEVNULL) == 0:
+                break
+        lines.append("mount " + m)
+    return lines
+
+
 def wait_for(path, procs, seconds=20):
     end = time.monotonic() + seconds
     while time.monotonic() < end:
@@ -76,6 +133,35 @@ def wait_for(path, procs, seconds=20):
             return False
         time.sleep(0.05)
     return False
+
+
+def private_bus(env, procs, log):
+    # A session bus of this run: without one libdbus autolaunches dbus-launch (X11), which then
+    # outlives the run; the user's bus stays out (portals, the user's services). mutter needs one.
+    dbus = shutil.which("dbus-daemon")
+    if not dbus:
+        env["DBUS_SESSION_BUS_ADDRESS"] = "disabled:"   # no bus, and no autolaunch either
+        return False
+    # No service folders: nothing is activated on it (the portals keepterm asks for the theme
+    # started xdg-document-portal and its FUSE mount, which outlived the run); keepterm runs as on
+    # a system without portals. mutter owns its names itself.
+    conf = os.path.join(env["XDG_RUNTIME_DIR"], "bus.conf")
+    with open(conf, "w") as f:
+        f.write('<!DOCTYPE busconfig PUBLIC "-//freedesktop//DTD D-Bus Bus Configuration 1.0//EN"\n'
+                ' "http://www.freedesktop.org/standards/dbus/1.0/busconfig.dtd">\n'
+                '<busconfig><type>session</type><listen>unix:dir=%s</listen><auth>EXTERNAL</auth>'
+                '<policy context="default"><allow send_destination="*" eavesdrop="true"/>'
+                '<allow eavesdrop="true"/><allow own="*"/></policy></busconfig>\n' % env["XDG_RUNTIME_DIR"])
+    bus = subprocess.Popen([dbus, "--config-file=" + conf, "--nofork", "--print-address=1"], env=env,
+                           stdout=subprocess.PIPE, stderr=log, stdin=subprocess.DEVNULL, preexec_fn=pdeathsig,
+                           start_new_session=True)
+    procs.append(bus)
+    addr = bus.stdout.readline().decode().strip()
+    if not addr:
+        env["DBUS_SESSION_BUS_ADDRESS"] = "disabled:"
+        return False
+    env["DBUS_SESSION_BUS_ADDRESS"] = addr
+    return True
 
 
 def x11_server(root, env, procs, log):
@@ -113,24 +199,16 @@ def wayland_server(root, env, procs, log):
     want = os.environ.get("KT_WL_SERVER", "")   # weston | mutter | gnome-shell; empty: the first found
     weston = shutil.which("weston") if want in ("", "weston") else None
     if weston:
-        procs.append(start([weston, "--backend=headless-backend.so", "--socket=" + name, "--idle-time=0",
-                            "--width=%d" % SIZE[0], "--height=%d" % SIZE[1]], env, log))
+        w = start([weston, "--backend=headless-backend.so", "--socket=" + name, "--idle-time=0",
+                   "--width=%d" % SIZE[0], "--height=%d" % SIZE[1]], env, log)
+        procs.append(w)
         if wait_for(sock, procs):
             env["WAYLAND_DISPLAY"] = name
             return "weston (headless) " + name, None
-        stop(procs)
-        procs.clear()
+        stop([w])   # weston only; the bus stays
+        procs.remove(w)
     mutter = shutil.which("gnome-shell" if want == "gnome-shell" else "mutter") if want != "weston" else None
-    dbus = shutil.which("dbus-daemon")
-    if mutter and dbus:
-        # mutter needs a session bus: a private one, not the user's.
-        bus = subprocess.Popen([dbus, "--session", "--nofork", "--print-address=1"], env=env, stdout=subprocess.PIPE,
-                               stderr=log, stdin=subprocess.DEVNULL, preexec_fn=pdeathsig, start_new_session=True)
-        procs.append(bus)
-        addr = bus.stdout.readline().decode().strip()
-        if not addr:
-            return None, "dbus-daemon did not start"
-        env["DBUS_SESSION_BUS_ADDRESS"] = addr
+    if mutter and env.get("DBUS_SESSION_BUS_ADDRESS", "disabled:") != "disabled:":   # main()'s private bus
         procs.append(start([mutter, "--headless", "--wayland", "--no-x11", "--virtual-monitor", "%dx%d" % SIZE,
                             "--wayland-display", name], env, log))
         if wait_for(sock, procs):
@@ -147,8 +225,8 @@ def vulkan_driver_present():
     return False
 
 
-def main():
-    argv = sys.argv[1:]
+def check(argv_all):
+    argv = argv_all
     run = None
     if "--run" in argv:
         i = argv.index("--run")
@@ -170,6 +248,17 @@ def main():
         return SKIP
 
     root = tempfile.mkdtemp(prefix="kt-", dir=os.environ.get("TMPDIR"))
+    runtime = os.path.join(root, "r")
+    # The owner (pid, start time): a test sweep can end the session hosts of a root whose owner
+    # is gone (this script killed before its own sweep).
+    try:
+        with open("/proc/self/stat") as f:
+            st = f.read()
+        start_ticks = st[st.rfind(")") + 2:].split()[19]
+        with open(os.path.join(root, "owner"), "w") as f:
+            f.write("%d %s\n" % (os.getpid(), start_ticks))
+    except (OSError, IndexError):
+        pass
     procs = []
     log_path = os.path.join(root, "server.log")
     try:
@@ -188,11 +277,17 @@ def main():
         # Short: sockets live under it (sun_path holds 108 bytes) - keepterm's session sockets too.
         runtime = os.path.join(root, "r")
         os.mkdir(runtime, 0o700)
+        # keepterm falls back to /tmp/keepterm-<uid> when its session sockets do not fit: shared
+        # with every other run then. Fail instead.
+        if len(runtime + "/keepterm/sessions/0123456789abcdef.int.sock") >= 108:
+            print("FAIL: the runtime folder %s is too long for keepterm's sockets: set a shorter TMPDIR" % runtime)
+            return 1
         env["XDG_RUNTIME_DIR"] = runtime
         for v in ("DBUS_SESSION_BUS_ADDRESS", "KEEPTERM_RUNTIME_DIR", "KEEPTERM_STATE_DIR", "KEEPTERM_PROFILE",
                   "KEEPTERM_CONTROL", "KEEPTERM_PANE"):
             env.pop(v, None)
         with open(log_path, "wb") as log:
+            private_bus(env, procs, log)
             server, why = (x11_server if a.ws == "x11" else wayland_server)(root, env, procs, log)
             if not server:
                 print("%s: %s" % ("FAIL" if required else "skipped", why))
@@ -265,7 +360,18 @@ def main():
         return 0
     finally:
         stop(procs)
+        left = end_leftovers(runtime)
         shutil.rmtree(root, ignore_errors=True)
+        if left:
+            # A finally that returns overrides the result: a leak fails even a passing run.
+            for line in left:
+                print("left running: " + line)
+            print("FAIL: %d process(es) or mount(s) of this run were still there after it (ended now)" % len(left))
+            return 1
+
+
+def main():
+    return check(sys.argv[1:])
 
 
 if __name__ == "__main__":
