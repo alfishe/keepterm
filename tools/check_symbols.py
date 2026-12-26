@@ -8,10 +8,12 @@ symbols package.
 KEEPTERM: the keepterm binary as unpacked from the package (stripped). SYMBOLS_DIR: the
 unpacked keepterm-<os>-<arch>-symbols. cmake/VerifyPackage.cmake runs it with SYMBOLS=.
 
-Linux, macOS: keepterm --pty-run is ended with SIGSEGV from outside (no core dump; on Linux a
-copy in the temporary folder crashes, the same build: apport records crashes of packaged
-binaries such as an installed /usr/bin/keepterm, and would offer to send this one); its report
-must name pty_run and main once symbolicated. Windows: a thread started at an unmapped address
+Linux, macOS: keepterm --pty-run is ended with SIGSEGV from outside (no core dump); a copy in the
+temporary folder crashes, the same build: apport records crashes of packaged binaries such as an
+installed /usr/bin/keepterm and would offer to send this one, and macOS shows its "quit
+unexpectedly" dialog for a binary inside an app bundle such as an installed keepterm.app (a
+Report there finds nothing: this crash's .ips is removed). Its report must name pty_run and main
+once symbolicated. Windows: a thread started at an unmapped address
 crashes keepterm (report and minidump in its state folder's logs), and the entry point of the
 packaged image resolves through the PDB of the symbols package (the image must be the same).
 Exit code 0 when all holds. Python 3.6 or newer.
@@ -101,9 +103,12 @@ def main():
     root = tempfile.mkdtemp(prefix="kt-sym-", dir=os.environ.get("TMPDIR"))
     try:
         target = keepterm
-        if sys.platform.startswith("linux"):
+        if not WIN:
+            # Never the installed binary itself: the OS would offer the user to report this crash.
             target = os.path.join(root, os.path.basename(keepterm))
             shutil.copy2(keepterm, target)
+            if ".app/" in os.path.realpath(target):
+                failures.append("the temporary folder %s is inside an app bundle" % root)
         rc, out, files = crash(target, os.path.join(root, "state"))
         reports = [f for f in files if f.endswith(".txt")]
         if len(reports) != 1:
@@ -142,6 +147,14 @@ def main():
                     else:
                         print("entry point: " + first)
         else:
+            with open(reports[0], errors="replace") as f:
+                m = re.search(r"^executable: (.+)$", f.read(), re.M)
+            crashed = m.group(1).strip() if m else ""
+            if not crashed:
+                failures.append("the report names no executable")
+            elif os.path.realpath(crashed) == os.path.realpath(keepterm):
+                failures.append("the given keepterm crashed itself (%s), not a copy: the OS offers the user to report it"
+                                % crashed)
             r = subprocess.run([sys.executable, "-B", os.path.join(HERE, "symbolicate.py"), reports[0], "--symbols", symbols],
                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, universal_newlines=True, timeout=300)
             frames = r.stdout.split("\nstack:\n", 1)[-1].split("\nmodules:\n", 1)[0]
