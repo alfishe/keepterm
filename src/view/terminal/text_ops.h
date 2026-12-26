@@ -83,8 +83,24 @@ SelPoint word_end(const LineSource&, SelPoint p);
 uint64_t logical_start(const LineSource&, uint64_t line);
 uint64_t logical_end(const LineSource&, uint64_t line);
 
+struct TextOptions {
+    // An AI agent's pane: the agent wraps its paragraphs itself and writes every screen line as a
+    // line of its own, continuation lines indented (Claude Code: two spaces). Such a line is
+    // joined to the one before with a space, its indent left out, when it continues it:
+    // agent_line_continues(). A block selection keeps the screen's lines.
+    bool join_agent_lines = false;
+};
+
 // The selected text: trailing blanks trimmed per row, soft wraps joined, "\n" between lines.
-std::string selection_text(const LineSource&, const Selection&);
+std::string selection_text(const LineSource&, const Selection&, const TextOptions& = {});
+
+// Whether `line + 1` continues the paragraph of `line` as an agent wraps it: it starts where the
+// text of `line` starts (after a bullet or list marker such as "⏺ ", "- ", "1. "), at an indent;
+// it starts no list item itself; its first word would not have fitted at the end of `line` (one
+// column short of the width counts: an input field keeps the last column for its cursor); and
+// neither line is part of a box drawing (tables, frames). Sets `indent` to the column its text
+// starts at.
+bool agent_line_continues(const LineSource&, uint64_t line, uint16_t* indent = nullptr);
 // Highlights for the selection (one entry per line, clipped to the source's lines).
 void selection_highlights(const LineSource&, const Selection&, uint32_t background, std::optional<uint32_t> foreground,
                           std::vector<Highlight>& out);

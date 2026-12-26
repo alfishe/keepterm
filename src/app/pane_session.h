@@ -34,6 +34,7 @@ struct PaneEnv {
     std::function<void()> request_frame;
     std::function<void()> consume_key;   // the platform window's consume_key()
     std::function<bool()> copy_on_select;   // terminal.copy_on_select, read at each mouse selection
+    std::function<bool()> copy_joins_agent_lines;   // terminal.copy_joins_agent_lines, read at each copy
     float scale = 1;
     // The font of pane thumbnails (the tab switcher), made by the window on first use; nullptr
     // when it cannot be made.
@@ -108,6 +109,9 @@ public:
     // pane.read_only: typing, paste, IME text and mouse reports are dropped; selection, copy,
     // scrolling and find still work. Terminal replies (DA, focus reports) still go out.
     void set_read_only(bool on) { read_only_ = on; }
+    // An AI agent runs in front of the shell (the monitor's facts): copies join the paragraphs it
+    // wrapped itself (view::TextOptions::join_agent_lines, terminal.copy_joins_agent_lines).
+    void set_agent_running(bool on) { agent_running_ = on; }
     bool read_only() const { return read_only_; }
 
     // Commands of the terminal.
@@ -125,6 +129,7 @@ public:
     // Selection: drag, double-click word, triple-click line, Alt+drag block.
     bool has_selection() const { return !sel_.empty(); }
     std::string selection_text() const;
+    view::TextOptions copy_options() const;
     void select_all();
     void clear_selection();
     // Find: literal or (`regex`) a PCRE2 pattern, case-insensitive; returns the match count, 0
@@ -260,6 +265,7 @@ private:
     std::atomic<bool> mirror_{false};
     std::string session_;
     bool read_only_ = false;
+    bool agent_running_ = false;
     std::optional<view::PathRef> hover_path_;   // waits for resolve_path after the lock
     bool exited_ = false;
     std::optional<int> exit_code_;

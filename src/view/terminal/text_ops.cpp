@@ -242,7 +242,90 @@ void Selection::range(const LineSource& src, SelPoint& start, SelPoint& end) con
     }
 }
 
-std::string selection_text(const LineSource& src, const Selection& sel) {
+namespace {
+
+struct RowShape {
+    int first = -1;      // first non-blank column, -1 for a blank row
+    int text = -1;       // where the text starts: after a bullet or list marker and its space
+    int end = 0;         // one past the last non-blank column
+    bool marker = false; // the row starts with a bullet or list marker
+    bool box = false;    // its first visible character is a box drawing one
+};
+
+bool blank_at(const LineSource& src, std::span<const vt::Cell> cells, int col) {
+    if (col < 0 || col >= static_cast<int>(cells.size())) return true;
+    const vt::Cell& c = cells[static_cast<size_t>(col)];
+    if (c.width() == vt::CellWidth::WideTail) return false;
+    const char32_t ch = cell_char(src, c);
+    return ch == 0 || ch == U' ';
+}
+
+char32_t visible_at(const LineSource& src, std::span<const vt::Cell> cells, int col) {
+    if (col < 0 || col >= static_cast<int>(cells.size())) return U' ';
+    const char32_t ch = cell_char(src, cells[static_cast<size_t>(col)]);
+    return ch == 0 ? U' ' : ch;
+}
+
+RowShape row_shape(const LineSource& src, std::span<const vt::Cell> cells) {
+    RowShape r;
+    const int n = static_cast<int>(cells.size());
+    int e = n;
+    while (e > 0 && blank_at(src, cells, e - 1)) --e;
+    r.end = e;
+    int f = 0;
+    while (f < e && blank_at(src, cells, f)) ++f;
+    if (f >= e) return r;
+    r.first = f;
+    r.text = f;
+    const char32_t c = visible_at(src, cells, f);
+    r.box = c >= 0x2500 && c <= 0x259F;
+    // The marker's length in columns: a bullet ("⏺", "●", "•", "❯", "-", "*", ">" ...) or a
+    // number with "." or ")"; a space must follow.
+    int len = 0;
+    switch (c) {
+        case U'⏺': case U'●': case U'•': case U'◦': case U'▪': case U'❯': case U'›': case U'>': case U'-':
+        case U'*': case U'+': case U'⎿': case U'✻': case U'✶': case U'✳': case U'∗':
+            len = 1;
+            break;
+        default:
+            if (c >= U'0' && c <= U'9') {
+                int k = f;
+                while (k < e && visible_at(src, cells, k) >= U'0' && visible_at(src, cells, k) <= U'9' && k - f < 4) ++k;
+                const char32_t d = visible_at(src, cells, k);
+                if ((d == U'.' || d == U')') && k - f < 4) len = k - f + 1;
+            }
+            break;
+    }
+    if (len > 0 && f + len < e && blank_at(src, cells, f + len)) {
+        int t = f + len;
+        while (t < e && blank_at(src, cells, t)) ++t;
+        r.text = t;
+        r.marker = true;
+    }
+    return r;
+}
+
+}  // namespace
+
+bool agent_line_continues(const LineSource& src, uint64_t line, uint16_t* indent) {
+    if (line + 1 >= src.end_line() || line < src.first_line()) return false;
+    uint16_t fa = 0, fb = 0;
+    const auto a_cells = src.cells(line, fa);
+    const auto b_cells = src.cells(line + 1, fb);
+    const RowShape a = row_shape(src, a_cells);
+    const RowShape b = row_shape(src, b_cells);
+    if (a.first < 0 || b.first < 0 || a.box || b.box || b.marker) return false;
+    if (b.first < 1 || b.first != a.text) return false;
+    int word = 0;   // the first word of b, in columns
+    while (b.first + word < b.end && !blank_at(src, b_cells, b.first + word)) ++word;
+    // It would have fitted: not wrapped there. One column is allowed for the right edge an input
+    // field keeps for its cursor (Claude Code's prompt wraps a column earlier than its answers).
+    if (a.end + 1 + word < static_cast<int>(src.cols())) return false;
+    if (indent) *indent = static_cast<uint16_t>(b.first);
+    return true;
+}
+
+std::string selection_text(const LineSource& src, const Selection& sel, const TextOptions& opt) {
     std::string out;
     if (!sel.active) return out;
     SelPoint s, e;
@@ -250,6 +333,7 @@ std::string selection_text(const LineSource& src, const Selection& sel) {
     s.line = std::max(s.line, src.first_line());
     if (src.end_line() == 0 || e.line >= src.end_line()) e = SelPoint{src.end_line() - 1, last_col(src)};
     if (e < s) return out;
+    uint16_t skip_indent = 0;   // the continuation indent of this row, left out
     for (uint64_t line = s.line; line <= e.line; ++line) {
         uint16_t flags = 0;
         const auto cells = src.cells(line, flags);
@@ -261,14 +345,24 @@ std::string selection_text(const LineSource& src, const Selection& sel) {
             if (line == s.line) c0 = s.col;
             if (line == e.line) c1 = e.col;
         }
+        c0 = std::max(c0, skip_indent);
+        skip_indent = 0;
         std::string row;
         for (size_t col = c0; col <= c1 && col < cells.size(); ++col) append_cell(src, cells[col], row);
         const bool joined = sel.mode != SelMode::Block && (flags & vt::kRowWrapped) && line != e.line;
+        uint16_t indent = 0;
+        const bool continues = !joined && opt.join_agent_lines && sel.mode != SelMode::Block && line != e.line &&
+                               agent_line_continues(src, line, &indent);
         if (!joined) {
             while (!row.empty() && row.back() == ' ') row.pop_back();
         }
         out += row;
-        if (line != e.line && !joined) out += '\n';
+        if (continues) {
+            if (!row.empty()) out += ' ';
+            skip_indent = indent;
+        } else if (line != e.line && !joined) {
+            out += '\n';
+        }
     }
     return out;
 }

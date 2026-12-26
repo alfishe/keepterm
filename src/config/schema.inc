@@ -142,6 +142,8 @@ KT_KEY(terminal_cursor_blink, "terminal.cursor_blink", Bool, true, NoRange, Live
        "Blink the cursor.")
 KT_KEY(terminal_copy_on_select, "terminal.copy_on_select", Bool, false, NoRange, Live, "terminal",
        false, "Copy the selection to the clipboard when it is made.")
+KT_KEY(terminal_copy_joins_agent_lines, "terminal.copy_joins_agent_lines", Bool, true, NoRange, Live, "terminal",
+       false, "In an AI agent's pane, copying joins the lines of a paragraph the agent wrapped (Alt-drag selects as shown).")
 KT_KEY(terminal_ctrl_c_copies_selection, "terminal.ctrl_c_copies_selection", Bool, false, NoRange, Live,
        "terminal", false, "Windows and Linux: Ctrl+C copies when there is a selection.")
 KT_KEY(terminal_confirm_multiline_paste, "terminal.confirm_multiline_paste", Bool, true, NoRange, Live,

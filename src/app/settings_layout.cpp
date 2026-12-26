@@ -138,6 +138,7 @@ std::vector<PaneDef> build() {
                      {"Selection and Clipboard",
                       {
                           {"terminal.copy_on_select", "Copy on select", ""},
+                          {"terminal.copy_joins_agent_lines", "Join an agent's wrapped lines when copying", ""},
                           {"terminal.ctrl_c_copies_selection", "Ctrl+C copies the selection", "", C::Auto, 0, {}, kWindows | kLinux},
                           {"terminal.confirm_multiline_paste", "Confirm multi-line paste", ""},
                           {"terminal.word_separators", "Word separators", "Characters that end a word on double click.", C::Text},

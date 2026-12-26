@@ -433,7 +433,7 @@ void PaneSession::key(const ui::KeyEvent& k) {
             copy_.set_viewport(top_line(), grid_.rows);
             a = copy_.key(src, to_key_input(k));
             if (a == view::CopyMode::Action::Copy) {
-                copied = view::selection_text(src, copy_.selection());
+                copied = view::selection_text(src, copy_.selection(), copy_options());
                 copy_.end();
             } else if (a == view::CopyMode::Action::Next || a == view::CopyMode::Action::Previous) {
                 if (!matches_.empty()) {
@@ -536,10 +536,16 @@ void PaneSession::copy_text(const std::string& s) {
     (void)env_.clipboard->write_text(platform::Selection::clipboard, std::u8string(s.begin(), s.end()));
 }
 
+view::TextOptions PaneSession::copy_options() const {
+    view::TextOptions o;
+    o.join_agent_lines = agent_running_ && env_.copy_joins_agent_lines && env_.copy_joins_agent_lines();
+    return o;
+}
+
 std::string PaneSession::selection_text() const {
     std::lock_guard lk(term_mu_);
     if (!term_ || sel_.empty()) return {};
-    return view::selection_text(view::TerminalLines(*term_), sel_);
+    return view::selection_text(view::TerminalLines(*term_), sel_, copy_options());
 }
 
 void PaneSession::select_all() {
@@ -738,7 +744,7 @@ void PaneSession::pointer(const ui::PointerEvent& e, ui::Vec2) {
             selecting_ = false;
             sel_.head = p;
             if (sel_.empty()) sel_ = {};
-            else if (env_.copy_on_select && env_.copy_on_select()) selected = view::selection_text(src, sel_);
+            else if (env_.copy_on_select && env_.copy_on_select()) selected = view::selection_text(src, sel_, copy_options());
         } else {
             // Hover: the link under the pointer for the preview (TerminalWidget asks for it).
             if (e.type == T::Move) {

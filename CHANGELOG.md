@@ -7,6 +7,14 @@ start a new empty `[Unreleased]`, and push the tag `vX.Y.Z`.
 
 ## [Unreleased]
 
+## [0.4.5] - 2026-12-26
+
+- **Copying from an AI agent's pane gives paragraphs.** Claude Code wraps its answers itself and writes each
+  screen line as a line of its own, so a copied answer had a line break and a two-space indent every 70 or so
+  characters. While an agent runs in the pane, a copy now joins the lines of a paragraph; list items, tables,
+  code and status lines stay apart. `terminal.copy_joins_agent_lines = false` turns it off; a block selection
+  (Alt-drag) copies the lines as shown.
+
 ## [0.4.4] - 2026-12-25
 
 - **Crash reports on every platform.** A keepterm process that crashes (a bad memory access, an illegal

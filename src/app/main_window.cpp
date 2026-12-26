@@ -667,6 +667,7 @@ public:
         env_.loop = &p_.loop();
         env_.clipboard = &p_.clipboard();
         env_.copy_on_select = [this] { return cfg_.terminal_copy_on_select(); };
+        env_.copy_joins_agent_lines = [this] { return cfg_.terminal_copy_joins_agent_lines(); };
         env_.request_frame = [this] {
             if (win_) win_->request_frame();
         };
@@ -5502,7 +5503,9 @@ private:
         for (const auto& [id, pane] : model().state().panes) {
             auto it = r.sessions.find(pane.session.str());
             if (it == r.sessions.end()) continue;
-            PaneStats& f = facts_[WorkspaceAdapter::key(id)];
+            const ui::PaneKey key = WorkspaceAdapter::key(id);
+            PaneStats& f = facts_[key];
+            if (auto ps = panes_.find(key); ps != panes_.end() && ps->second) ps->second->set_agent_running(!it->second.agent.empty());
             if (f.saved_agent != it->second.saved_agent || f.agent_restore != it->second.agent_restore ||
                 f.at_prompt != it->second.at_prompt || f.cwd != it->second.cwd || f.context != it->second.context) {
                 changed = true;
