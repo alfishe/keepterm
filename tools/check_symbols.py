@@ -8,7 +8,9 @@ symbols package.
 KEEPTERM: the keepterm binary as unpacked from the package (stripped). SYMBOLS_DIR: the
 unpacked keepterm-<os>-<arch>-symbols. cmake/VerifyPackage.cmake runs it with SYMBOLS=.
 
-Linux, macOS: keepterm --pty-run is ended with SIGSEGV from outside (no core dump); its report
+Linux, macOS: keepterm --pty-run is ended with SIGSEGV from outside (no core dump; on Linux a
+copy in the temporary folder crashes, the same build: apport records crashes of packaged
+binaries such as an installed /usr/bin/keepterm, and would offer to send this one); its report
 must name pty_run and main once symbolicated. Windows: a thread started at an unmapped address
 crashes keepterm (report and minidump in its state folder's logs), and the entry point of the
 packaged image resolves through the PDB of the symbols package (the image must be the same).
@@ -98,7 +100,11 @@ def main():
     failures = []
     root = tempfile.mkdtemp(prefix="kt-sym-", dir=os.environ.get("TMPDIR"))
     try:
-        rc, out, files = crash(keepterm, os.path.join(root, "state"))
+        target = keepterm
+        if sys.platform.startswith("linux"):
+            target = os.path.join(root, os.path.basename(keepterm))
+            shutil.copy2(keepterm, target)
+        rc, out, files = crash(target, os.path.join(root, "state"))
         reports = [f for f in files if f.endswith(".txt")]
         if len(reports) != 1:
             failures.append("the crashed keepterm (exit code %d) left %d reports:\n%s" % (rc, len(reports), out[-3000:]))
