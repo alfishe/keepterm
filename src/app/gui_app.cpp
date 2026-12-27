@@ -1,5 +1,6 @@
 #include "app/gui_app.h"
 
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <string>
@@ -7,8 +8,13 @@
 #include <thread>
 
 #include "app/main_window.h"
+#include "app/single_instance.h"
 #include "base/log.h"
 #include "session/os.h"
+#include "platform/paths.h"
+#ifdef KT_HAVE_SESSIONS
+#include "app/control.h"
+#endif
 #include "platform_gui/wayland_logic.h"
 #include "render/render_select.h"
 
@@ -31,10 +37,16 @@ int usage() {
 
 // Started from Explorer, keepterm has no console (main frees the one Windows gave it), so a
 // window that could not be set up ended the process without a word. Say why in a message box
-// then; with a console, stderr has said it.
+// then; with a console, or stderr captured by the starter, stderr has said it.
 void report_start_failure(const std::string& why) {
 #ifdef _WIN32
     if (::GetConsoleWindow() != nullptr) return;
+    // stderr goes to a pipe or a file (a script, a launcher, a test): whoever started keepterm
+    // reads the reason there, and a box nobody sees would hold the process.
+    if (const HANDLE err = ::GetStdHandle(STD_ERROR_HANDLE); err != nullptr && err != INVALID_HANDLE_VALUE) {
+        const DWORD type = ::GetFileType(err);
+        if (type == FILE_TYPE_PIPE || type == FILE_TYPE_DISK) return;
+    }
     std::string text = "keepterm could not start.\n\n";
     text += why.empty() ? std::string("Run keepterm --verbose in a terminal for details.") : why;
     const std::u16string w = platform::detail::utf8_to_utf16(std::u8string_view(reinterpret_cast<const char8_t*>(text.data()), text.size()));
@@ -70,6 +82,7 @@ int font_check(int argc, char** argv, int i) {
 
 int gui_main(int argc, char** argv, int i) {
     MainWindowOptions opts;
+    bool restart = false;
     for (; i < argc; ++i) {
         const std::string_view a = argv[i];
         if (a == "--") {
@@ -101,6 +114,7 @@ int gui_main(int argc, char** argv, int i) {
         } else if (a == "--after-pid" && i + 1 < argc) {
             // keepterm restart: the old window still saves and quits. Its single-instance
             // endpoint and state file are ours once it is gone (at most 30 s).
+            restart = true;
             const std::string v = argv[++i];
             const auto colon = v.find(':');
             const auto pid = static_cast<uint32_t>(std::strtoul(v.c_str(), nullptr, 10));
@@ -138,6 +152,48 @@ int gui_main(int argc, char** argv, int i) {
         }
     }
     if (opts.gui.verbose) log::set_level(log::Level::info);
+#ifdef KT_HAVE_SESSIONS
+    // One window process per profile, before anything of the profile is read or written
+    // (single_instance.h). A local window (--local, --start-check, a program on the command
+    // line) saves nothing and attaches no session: it may run beside the user's.
+    std::unique_ptr<store::LockFile> instance_lock;
+    if (!opts.local) {
+        auto paths = session::os::paths();
+        if (!paths) {
+            std::fprintf(stderr, "keepterm: %s\n", paths.error().what.c_str());
+            report_start_failure(paths.error().what);
+            return 1;
+        }
+        InstanceOptions io;
+        io.lock_file = platform::paths::from_utf8(paths->state) / "gui.lock";
+        if (restart) io.wait_free = std::chrono::seconds(30);
+        io.activate = [] {
+            auto ep = control::endpoint();
+            if (!ep) return false;
+#ifdef _WIN32
+            // This start has the foreground (the user just launched it); a background process
+            // may not take it, so the running window is allowed to.
+            ::AllowSetForegroundWindow(ASFW_ANY);
+#endif
+            auto r = control::request(*ep, "window.focus", session::json::Value::object(), 3000);
+            return r && r->bool_or("ok", false);
+        };
+        InstanceClaim c = claim_instance(io);
+        switch (c.outcome) {
+        case InstanceClaim::Outcome::first:
+            instance_lock = std::move(c.lock);
+            break;
+        case InstanceClaim::Outcome::handed_over:
+            std::fprintf(stderr, "keepterm: %s\n", c.detail.c_str());
+            return 0;
+        case InstanceClaim::Outcome::unreachable:
+        case InstanceClaim::Outcome::error:
+            std::fprintf(stderr, "keepterm: %s\n", c.detail.c_str());
+            report_start_failure(c.detail);
+            return 1;
+        }
+    }
+#endif
     platform::PlatformOptions po;
     if (!opts.gui.ws.empty()) po.force_ws = platform::detail::parse_window_system(opts.gui.ws);
     auto p = platform::create_platform(po);

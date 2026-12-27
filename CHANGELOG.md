@@ -7,6 +7,14 @@ start a new empty `[Unreleased]`, and push the tag `vX.Y.Z`.
 
 ## [Unreleased]
 
+## [0.4.6] - 2026-12-27
+
+- **Fixed: a second keepterm window process could start beside the running one.** Started again while it
+  ran (a launcher's hotkey, the Dock after the app was replaced under a running window, a second click),
+  keepterm opened another window process on the same workspace and the same sessions: two writers of one
+  state. A start now takes a lock on the profile's `gui.lock` before it reads anything; when another window
+  holds it, the start brings that window to the front and exits.
+
 ## [0.4.5] - 2026-12-26
 
 - **Copying from an AI agent's pane gives paragraphs.** Claude Code wraps its answers itself and writes each

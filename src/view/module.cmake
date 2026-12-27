@@ -16,6 +16,7 @@ target_compile_definitions(keepterm PRIVATE KT_HAVE_PTY_RENDER=1)
 # The terminal window (`keepterm`, `keepterm --gui`).
 target_sources(keepterm PRIVATE
     ${PROJECT_SOURCE_DIR}/src/app/gui_app.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/single_instance.cpp
     ${PROJECT_SOURCE_DIR}/src/app/gui_input.cpp
     ${PROJECT_SOURCE_DIR}/src/app/clip_image.cpp
     ${PROJECT_SOURCE_DIR}/src/app/session_link.cpp

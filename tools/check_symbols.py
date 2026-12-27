@@ -65,13 +65,50 @@ def remove_os_report(pid, since):
         time.sleep(1)
 
 
+class Output:
+    """Reads a process's stdout on a thread (pipes have no select on Windows): wait() for a
+    marker, text() for everything once it ended."""
+    def __init__(self, p):
+        import threading
+        self.p, self.buf, self.cond = p, b"", threading.Condition()
+        self.t = threading.Thread(target=self._read, daemon=True)
+        self.t.start()
+
+    def _read(self):
+        while True:
+            chunk = self.p.stdout.read1(4096) if hasattr(self.p.stdout, "read1") else self.p.stdout.read(1)
+            with self.cond:
+                if not chunk:
+                    self.cond.notify_all()
+                    return
+                self.buf += chunk
+                self.cond.notify_all()
+
+    def wait(self, marker, timeout):
+        end = time.time() + timeout
+        with self.cond:
+            while marker not in self.buf and self.t.is_alive() and time.time() < end:
+                self.cond.wait(0.2)
+            return marker in self.buf
+
+    def text(self, timeout=60):
+        self.t.join(timeout)
+        return self.buf.decode(errors="replace")
+
+
 def crash(keepterm, state):
     env = dict(os.environ, KEEPTERM_STATE_DIR=state, KEEPTERM_RUNTIME_DIR=os.path.join(state, "run"))
-    sleeper = [sys.executable, "-c", "import time; time.sleep(60)"]
+    # The crash comes when the program's marker arrives through the PTY: keepterm runs and its
+    # crash handler is in (a fixed wait raced a slow start under load: no report then).
+    sleeper = [sys.executable, "-c", "import time; print('kt-crash-ready', flush=True); time.sleep(60)"]
     started = time.time()
     p = subprocess.Popen([keepterm, "--pty-run"] + sleeper, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                          stderr=subprocess.STDOUT, preexec_fn=None if WIN else no_core)
-    time.sleep(2)
+    o = Output(p)
+    if not o.wait(b"kt-crash-ready", 120):
+        p.kill()
+        p.wait()
+        return -1, "its program did not start within 120 s:\n" + o.text(), []
     if WIN:
         import ctypes
         from ctypes import wintypes
@@ -89,10 +126,11 @@ def crash(keepterm, state):
     else:
         os.kill(p.pid, signal.SIGSEGV)
     try:
-        out = p.communicate(timeout=60)[0].decode(errors="replace")
+        p.wait(timeout=60)
     except subprocess.TimeoutExpired:
         p.kill()
-        out = p.communicate()[0].decode(errors="replace")
+        p.wait()
+    out = o.text()
     remove_os_report(p.pid, started)
     return p.returncode, out, glob.glob(os.path.join(state, "logs", "crashes", "crash-*"))
 
