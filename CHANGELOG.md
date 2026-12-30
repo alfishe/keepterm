@@ -7,6 +7,23 @@ start a new empty `[Unreleased]`, and push the tag `vX.Y.Z`.
 
 ## [Unreleased]
 
+- **Fixed: a sleeping agent's tab lost its name.** When keepterm puts an idle agent to sleep, the agent
+  clears its terminal title as it ends, so the sidebar and the tab showed the folder's name instead of
+  the conversation's. The pane now keeps the title it had while the agent ran, across a restart too,
+  until the agent wakes and sets its own.
+- **Faster floods with the history on.** A flood of output (a `cat` of a big file, a build log) ran
+  10-20% slower with the history store on slow machines (a 4+4 core arm64 board), because the text
+  index was built beside the output. During a flood keepterm now stores only the raw output, and builds
+  the text and the commands of it once the output calms down, from the stored output: the same lines,
+  positions and times, a moment later. Meanwhile a history search does not find the newest lines of the
+  flood. A crash or a restart in the middle loses nothing: the state the deferred text starts from is
+  kept on the disk (`deferred.ktsn`) until the text is in.
+- **Fixed (Windows): a closed session could not come back from the history.** Now and then a session
+  host hung in its last step, after it had saved everything: Windows ran the libraries' unload code at
+  the process's exit, and that code waited for a lock no thread would release. The hung host kept the
+  history's lock file open, so opening the session from the history failed with "locked by another
+  process". The host now ends without that code.
+
 ## [0.4.6] - 2026-12-27
 
 - **Fixed: a second keepterm window process could start beside the running one.** Started again while it

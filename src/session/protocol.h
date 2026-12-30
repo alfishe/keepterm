@@ -301,6 +301,9 @@ struct ProcessInfo {
     uint64_t asleep_memory = 0;
     // While `asleep`: why the last wake did not start it (it sleeps on; the next key tries again).
     std::string wake_error;
+    // While `asleep`: the pane's title while the agent ran (the agent's own, as Claude Code's
+    // conversation name). An agent clears it when it ends; the pane keeps its name meanwhile.
+    std::string asleep_title;
     // Another live process runs the conversation of this pane's agent and started it first: two
     // sessions on one conversation write over each other's history. Its pid; 0 = none.
     uint32_t agent_twin_pid = 0;

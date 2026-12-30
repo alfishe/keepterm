@@ -111,6 +111,11 @@ Result<void> end_process(uint32_t pid, uint64_t start_time, std::chrono::millise
 // by the session host once its Host is gone; `leaks --atExit` cannot be used on the tests because
 // it stops the middle process of the host's double fork. Elsewhere it does nothing.
 void leak_report_at_exit();
+// Ends this process at once with `code`: no atexit handlers, no destructors. On Windows without
+// ExitProcess: it runs every DLL's (and the exe's TLS) process-detach code after it has killed the
+// other threads, and a lock one of them held (the heap's, a sanitizer runtime's, the loader's)
+// leaves the process hanging there for good, its files (the history's writer.lock) still open.
+[[noreturn]] void exit_now(int code);
 
 struct BootId {
     std::array<uint8_t, 16> bytes{};

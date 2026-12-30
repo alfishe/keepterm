@@ -133,6 +133,9 @@ void WorkspaceAdapter::rebuild() const {
                         pi.color = to_ui(mp->color);
                         pi.shown_color = !mp->color.none() ? pi.color : !t.color.none() ? to_ui(t.color) : item.color;
                         if (hooks_.pane_facts) hooks_.pane_facts(*mp, pi);
+                        // A sleeping agent keeps the pane's name (its title while it ran): the
+                        // agent cleared its own as it ended, and the shell's prompt sets none.
+                        if (!pi.exited && !pi.asleep.empty() && !pi.asleep_title.empty()) pi.title = pi.asleep_title;
                         if (mp->bind == ws::BindState::Failed && pi.title.empty()) pi.title = "Session failed";
                     }
                     snap_.panes[pk] = std::move(pi);

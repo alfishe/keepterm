@@ -580,6 +580,11 @@ uint64_t process_start_time(uint32_t pid) {
 #endif
 }
 
+void exit_now(int code) {
+    std::fflush(nullptr);
+    std::_Exit(code);
+}
+
 void leak_report_at_exit() {
 #ifdef __APPLE__
     const std::string dir = getenv_utf8("KEEPTERM_LEAKS_DIR");

@@ -80,6 +80,7 @@ PaneSample sample_pane(const session::proto::ProcessInfo& pi, const std::string&
     ps.asleep_since = pi.asleep_since;
     ps.asleep_memory = pi.asleep_memory;
     ps.wake_error = pi.wake_error;
+    ps.asleep_title = pi.asleep_title;
     ps.agent_twin_pid = pi.agent_twin_pid;
     ps.backend_note = pi.backend_note;
     if (!pi.foreground_is_shell) ps.command = command_of_chain(pi.foreground_chain);
@@ -151,6 +152,7 @@ void apply_sample(const PaneSample& s, ui::PaneItem& out) {
     out.asleep_since = s.asleep_since;
     out.asleep_memory = s.asleep_memory;
     out.wake_error = s.wake_error;
+    out.asleep_title = s.asleep_title;
     out.agent_twin_pid = s.agent_twin_pid;
     out.backend_note = s.backend_note;
 }

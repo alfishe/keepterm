@@ -7,6 +7,7 @@
 #include "base/log.h"
 #include "platform/paths.h"
 #include "session/cwd.h"
+#include "session/history_defer.h"
 #include "session/history_events.h"
 #include "session/journal.h"
 #include "session/os.h"
@@ -19,11 +20,8 @@ using Clock = std::chrono::steady_clock;
 
 namespace {
 
-// The shadow gets at most kPiece bytes between two collects: a byte adds at most one row, so with
-// kShadowRows rows of scrollback (a resize pushes at most a screen more) no row is evicted before
-// the tap has read it.
-constexpr std::size_t kPiece = 512;
-constexpr uint32_t kShadowRows = 2048;
+// The shadow's size and pieces: session/history_defer.h.
+constexpr std::size_t kPiece = kShadowPiece;
 
 }  // namespace
 
@@ -78,6 +76,9 @@ Result<std::unique_ptr<HistoryWriter>> HistoryWriter::start(HistoryWriterOptions
         w->fed_ = term.stream_offset();
     }
     w->record_end_ = w->fed_;
+    w->in_ = w->fed_;
+    w->flood_rate_.window = w->opt_.defer_window;
+    w->calm_rate_.window = w->opt_.calm_window;
     w->stored_ = w->fed_;
     w->tap_->attach(*w->shadow_);
     w->store_thread_ = std::thread([self] { self->run_store(); });
@@ -184,15 +185,49 @@ void HistoryWriter::execute(const Batch& b) {
                 command_log_->finished(op.flag ? std::optional<int>(op.exit_code) : std::nullopt, op.ts);
                 break;
             case Op::Type::flush: {
-                if (auto r = store_->flush(op.flag); !r) log::warn("history", std::string(op.flag ? "durable " : "") + "flush: " + r.error().what);
+                auto r = store_->flush(op.flag);
+                if (!r) log::warn("history", std::string(op.flag ? "durable " : "") + "flush: " + r.error().what);
                 if (op.barrier) (void)KT_FAULT_POINT("history.checkpoint.stored");
+                if (op.resolve && r) {
+                    // The deferral's text is on the disk: a recovery no longer needs its snapshot.
+                    std::error_code ec;
+                    std::filesystem::remove(deferral_path(store_->dir()), ec);
+                    if (ec) log::warn("history", "deferral snapshot: " + ec.message());
+                    defer_unsafe_ = false;
+                }
+                // A deferral without its snapshot: a checkpoint may not get past its start.
+                const uint64_t at = defer_unsafe_ ? std::min(op.seq, defer_from_) : op.seq;
                 {
                     std::lock_guard lk(mu_);
-                    stored_ = std::max(stored_, op.seq);
+                    stored_ = std::max(stored_, at);
                 }
                 done_cv_.notify_all();
                 break;
             }
+            case Op::Type::defer: {
+                // The text before the deferral first, then its snapshot (session/history_defer.h).
+                defer_from_ = op.seq;
+                defer_unsafe_ = true;
+                if (KT_FAULT_POINT("history.defer.write")) {  // fail: the snapshot cannot be written
+                    log::warn("history", "deferral snapshot: injected fault");
+                } else if (auto r = store_->flush(true); !r) {
+                    log::warn("history", "deferral: durable flush: " + r.error().what);
+                } else if (auto w = store::write_file_atomic(deferral_path(store_->dir()), *op.file); !w) {
+                    log::warn("history", "deferral snapshot: " + w.error().what);
+                } else {
+                    defer_unsafe_ = false;
+                    (void)KT_FAULT_POINT("history.defer.snapshot");
+                }
+                break;
+            }
+            case Op::Type::read:
+                read_raw(*op.read);
+                {
+                    std::lock_guard lk(mu_);
+                    op.read->done = true;
+                }
+                done_cv_.notify_all();
+                break;
             case Op::Type::close:
                 if (op.flag) {
                     if (auto r = store_->close(op.ts); !r) log::warn("history", "close: " + r.error().what);
@@ -247,29 +282,39 @@ void HistoryWriter::collect(uint64_t ts) {
 
 void HistoryWriter::process(journal::Kind kind, uint64_t seq, uint64_t ts, std::span<const std::byte> payload) {
     if (kind == journal::Kind::Resize) {
-        if (payload.size() < 4 || seq < fed_) return;
+        if (payload.size() < 4 || seq < in_) return;
         const auto* p = reinterpret_cast<const uint8_t*>(payload.data());
         vt::GridSize g;
         g.cols = static_cast<uint16_t>(p[0] | (p[1] << 8));
         g.rows = static_cast<uint16_t>(p[2] | (p[3] << 8));
         if (g.cols > 0 && g.rows > 0) {
-            shadow_->resize(g);
-            collect(ts);
-            size_event(g, ts);
+            if (deferring_) {
+                // The shadow gets it when the catch-up reaches it; the event is stored now.
+                deferred_sizes_.push_back(DeferredSize{seq, ts, g});
+            } else {
+                shadow_->resize(g);
+                collect(ts);
+            }
+            size_event(g, seq, ts);
         }
         return;
     }
     if (kind != journal::Kind::Output || payload.empty()) return;
+    (void)KT_FAULT_POINT("history.record");  // delay=<ms>: a slow machine
     const uint64_t end = seq + payload.size();
-    if (end <= fed_) return;
-    if (seq > fed_ && !filling_) {
+    if (end <= in_) return;
+    if (seq > in_ && !filling_) {
         // A record the queue dropped (the PTY ran out of max_stall): the journal file has it.
         ++gaps_;
         filling_ = true;
-        fill_gap(fed_, seq);
+        fill_gap(in_, seq);
         filling_ = false;
-        if (end <= fed_) return;
+        if (end <= in_) return;
     }
+    // The rate counts per record, so a flood is seen inside one drain; its next raw record
+    // starts the deferral, and the shadow stays where it is.
+    if (!filling_) note_drain(Clock::now(), payload.size());
+    if (flood_ && !deferring_) start_deferral();
     // Raw: exactly once by stream offset.
     {
         uint64_t rseq = seq;
@@ -285,6 +330,10 @@ void HistoryWriter::process(journal::Kind kind, uint64_t seq, uint64_t ts, std::
             raw_bytes_ += raw.size();
         }
     }
+    if (deferring_) {
+        in_ = end;
+        return;
+    }
     // The shadow, piece by piece, with the tap after each.
     auto bytes = seq < fed_ ? payload.subspan(static_cast<std::size_t>(fed_ - seq)) : payload;
     fed_ = std::max(fed_, seq);
@@ -297,12 +346,13 @@ void HistoryWriter::process(journal::Kind kind, uint64_t seq, uint64_t ts, std::
         bytes = bytes.subspan(n);
         collect(ts);
     }
+    in_ = fed_;
 }
 
-void HistoryWriter::size_event(vt::GridSize g, uint64_t ts) {
+void HistoryWriter::size_event(vt::GridSize g, uint64_t seq, uint64_t ts) {
     if (g.cols == last_size_.cols && g.rows == last_size_.rows) return;
     last_size_ = g;
-    emit(Op::Type::event, fed_, ts, resize_event(TermSize{g.cols, g.rows}));
+    emit(Op::Type::event, seq, ts, resize_event(TermSize{g.cols, g.rows}));
 }
 
 void HistoryWriter::fill_gap(uint64_t from, uint64_t to) {
@@ -316,25 +366,29 @@ void HistoryWriter::fill_gap(uint64_t from, uint64_t to) {
                         continue;
                     }
                     if (r.kind != journal::Kind::Output || r.payload.empty()) continue;
-                    if (r.stream_end() <= fed_ || r.seq >= to) continue;
-                    if (r.seq > fed_) break;  // the ring no longer has the rest
-                    const uint64_t before = fed_;
+                    if (r.stream_end() <= in_ || r.seq >= to) continue;
+                    if (r.seq > in_) break;  // the ring no longer has the rest
+                    const uint64_t before = in_;
                     const uint64_t end = std::min(r.stream_end(), to);
                     process(r.kind, r.seq, r.ts_unix_ms, r.payload.first(static_cast<std::size_t>(end - r.seq)));
-                    filled += fed_ - before;
-                    if (fed_ >= to) break;
+                    filled += in_ - before;
+                    if (in_ >= to) break;
                 }
             }
         }
     }
-    if (fed_ < to) {
-        log::warn("history", "a hole of " + std::to_string(to - fed_) + " bytes at " + std::to_string(fed_) + " in the history");
-        gap_lost_ += to - fed_;
-        fed_ = to;  // the shadow goes on without it
-        // The line the hole cut ends there: what follows does not glue onto it.
-        static constexpr char kBreak[] = "\r\n";
-        shadow_->feed(std::as_bytes(std::span(kBreak, 2)));
-        collect(record_ts_);
+    if (in_ < to) {
+        log::warn("history", "a hole of " + std::to_string(to - in_) + " bytes at " + std::to_string(in_) + " in the history");
+        gap_lost_ += to - in_;
+        in_ = to;
+        // While deferring, the catch-up finds the hole in the raw series and breaks the line there.
+        if (!deferring_) {
+            fed_ = to;  // the shadow goes on without it
+            // The line the hole cut ends there: what follows does not glue onto it.
+            static constexpr char kBreak[] = "\r\n";
+            shadow_->feed(std::as_bytes(std::span(kBreak, 2)));
+            collect(record_ts_);
+        }
     }
     gap_filled_ += filled;
 }
@@ -346,9 +400,137 @@ bool HistoryWriter::pump(std::size_t max_bytes) {
         max_bytes);
     if (n) {
         ship();
+        (void)KT_FAULT_POINT("history.pump.shipped");  // delay=<ms>: the stats come late
         publish_stats();
     }
     return n > 0;
+}
+
+// ------------------------------------------------------------------------------- the deferral
+
+void HistoryWriter::note_drain(Clock::time_point now, std::size_t bytes) {
+    if (opt_.defer_bytes == 0) return;
+    calm_rate_.add(now, bytes);
+    if (deferring_) return;
+    flood_rate_.add(now, bytes);
+    // The output came at a flood's rate, or faster than this thread takes it (as much again waits
+    // in the queue: a slow machine never reaches the rate), or the PTY waited for the queue.
+    const uint64_t waits = queue_.waits();
+    const bool waited = waits != queue_waits_seen_;
+    queue_waits_seen_ = waits;
+    flood_ = waited || flood_rate_.sum >= opt_.defer_bytes || queue_.used_bytes() >= opt_.defer_bytes;
+}
+
+void HistoryWriter::start_deferral() {
+    Deferral d;
+    d.from = fed_;
+    d.cwd = cwd_;
+    d.snapshot = shadow_->snapshot();
+    // In order: the store thread writes the text before it, then the snapshot.
+    Op& op = emit(Op::Type::defer, fed_, 0);
+    op.file = std::make_shared<const std::vector<std::byte>>(encode_deferral(d));
+    deferring_ = true;
+    flood_ = false;
+    ++deferrals_;
+    // Before the batch with the snapshot can ship (a full batch ships mid-drain): the stats
+    // show a deferral once its snapshot is there.
+    publish_stats();
+}
+
+void HistoryWriter::apply_deferred_events(uint64_t upto) {
+    while (!deferred_sizes_.empty() && deferred_sizes_.front().seq <= upto) {
+        const DeferredSize e = deferred_sizes_.front();
+        deferred_sizes_.pop_front();
+        if (e.seq < fed_) continue;  // as live: a resize from before what the shadow has
+        shadow_->resize(e.size);
+        collect(e.ts);
+    }
+}
+
+bool HistoryWriter::catch_up_step() {
+    if (fed_ < in_) {
+        ReadRequest q;
+        q.from = fed_;
+        q.upto = in_;
+        q.max = std::max<std::size_t>(opt_.catch_up_bytes, 1);
+        Op& op = emit(Op::Type::read, 0, 0);
+        op.read = &q;
+        ship();
+        {
+            std::unique_lock lk(mu_);
+            done_cv_.wait(lk, [&] { return q.done; });
+        }
+        static constexpr char kBreak[] = "\r\n";
+        for (const auto& r : q.recs) {
+            apply_deferred_events(r.seq);
+            if (r.seq > fed_) {
+                // Not in the store (a hole the journal had no more, or writes stopped): the line ends.
+                fed_ = r.seq;
+                shadow_->feed(std::as_bytes(std::span(kBreak, 2)));
+                collect(record_ts_);
+            }
+            record_end_ = r.seq + r.len;
+            record_ts_ = r.ts;
+            auto bytes = std::as_bytes(std::span(q.bytes.data() + r.off, r.len));
+            while (!bytes.empty()) {
+                const std::size_t n = std::min(bytes.size(), kPiece);
+                shadow_->feed(bytes.first(n));
+                fed_ += n;
+                bytes = bytes.subspan(n);
+                collect(r.ts);
+            }
+            deferred_bytes_ += r.len;
+            (void)KT_FAULT_POINT("history.defer.line");
+        }
+        if (q.recs.empty()) {
+            // Nothing of the rest is in the store.
+            apply_deferred_events(in_);
+            fed_ = in_;
+            shadow_->feed(std::as_bytes(std::span(kBreak, 2)));
+            collect(record_ts_);
+        }
+        if (fed_ < in_) return false;
+    }
+    apply_deferred_events(in_);
+    deferring_ = false;
+    catching_up_ = false;
+    deferred_sizes_.clear();
+    // Durable, then the snapshot goes.
+    Op& op = emit(Op::Type::flush, in_, 0);
+    op.flag = true;
+    op.resolve = true;
+    ship();
+    publish_stats();
+    return true;
+}
+
+void HistoryWriter::read_raw(ReadRequest& q) {
+    uint64_t got = q.from;  // the end of what was taken
+    auto take = [&](const store::RecordView& v) {
+        uint64_t seq = v.seq;
+        std::string_view p = v.payload;
+        if (seq + p.size() <= got) return true;
+        if (seq >= q.upto) return false;
+        if (seq < got) {
+            p.remove_prefix(static_cast<std::size_t>(got - seq));
+            seq = got;
+        }
+        if (seq + p.size() > q.upto) p = p.substr(0, static_cast<std::size_t>(q.upto - seq));
+        q.recs.push_back(ReadRequest::Rec{seq, v.ts, q.bytes.size(), p.size()});
+        q.bytes.append(p);
+        got = seq + p.size();
+        return q.bytes.size() < q.max && got < q.upto;
+    };
+    auto read = [&] {
+        if (auto r = store::for_each_stored_record(*catalog_, opt_.root, opt_.session.id, store::Kind::raw, got, take); !r)
+            log::warn("history", "catch-up read: " + r.error().what);
+    };
+    read();
+    if (got < q.upto && q.bytes.size() < q.max) {
+        // The rest is in the open block: written now, read again.
+        if (auto r = store_->flush(false); !r) log::warn("history", "flush: " + r.error().what);
+        read();
+    }
 }
 
 void HistoryWriter::publish_stats() {
@@ -358,6 +540,9 @@ void HistoryWriter::publish_stats() {
     stats_.gaps = gaps_;
     stats_.gap_bytes_filled = gap_filled_;
     stats_.gap_bytes_lost = gap_lost_;
+    stats_.deferrals = deferrals_;
+    stats_.deferred_bytes = deferred_bytes_;
+    stats_.deferring = deferring_;
 }
 
 // ------------------------------------------------------------------------------- the barrier
@@ -406,7 +591,7 @@ void HistoryWriter::run() {
     auto last_output = Clock::now();
     bool dirty = false, undurable = false;
     // The size the output starts at (a replay of the raw kind needs it).
-    size_event(shadow_->size(), store::now_unix_ms());
+    size_event(shadow_->size(), fed_, store::now_unix_ms());
     for (;;) {
         uint64_t barrier = 0;
         {
@@ -419,12 +604,29 @@ void HistoryWriter::run() {
         dirty = dirty || any;
         const auto now = Clock::now();
         if (any) last_output = now;
+        if (deferring_) {
+            // The flood calmed down: the shadow catches up from the store, a read at a time,
+            // between drains; a new flood pauses it. Little drained is no calm
+            // while as much waits in the queue: a slow machine drains little under a flood.
+            const bool calm = calm_rate_.within(now) < opt_.calm_bytes && queue_.used_bytes() < opt_.calm_bytes &&
+                              queue_.waits() == queue_waits_seen_;
+            queue_waits_seen_ = queue_.waits();
+            catching_up_ = calm;
+            if (catching_up_) {
+                (void)catch_up_step();
+                dirty = true;
+            }
+        } else if (!any && flood_) {
+            // A flood that ended before its next record starts no deferral.
+            flood_ = flood_rate_.within(now) >= opt_.defer_bytes;
+        }
         bool flushed = false;
-        const bool at_barrier = barrier > 0 && fed_ >= barrier;
+        // While deferring, a checkpoint needs the raw output up to it (and the snapshot) only.
+        const bool at_barrier = barrier > 0 && in_ >= barrier;
         if ((dirty && now - last_flush >= opt_.flush_interval) || at_barrier) {
             (void)KT_FAULT_POINT("history.flush");
             // The store thread writes the open blocks after everything before, then moves stored_.
-            Op& op = emit(Op::Type::flush, fed_, 0);
+            Op& op = emit(Op::Type::flush, in_, 0);
             op.barrier = at_barrier;
             last_flush = now;
             dirty = false;
@@ -433,7 +635,7 @@ void HistoryWriter::run() {
         }
         if (undurable && now - last_durable >= opt_.durable_interval) {
             // Bounds what a power loss or an OS crash can take.
-            Op& op = emit(Op::Type::flush, fed_, 0);
+            Op& op = emit(Op::Type::flush, in_, 0);
             op.flag = true;
             last_durable = now;
             undurable = false;
@@ -442,13 +644,16 @@ void HistoryWriter::run() {
         if (flushed) {
             ship();
             std::lock_guard lk(mu_);
-            if (barrier_ <= fed_) barrier_ = 0;
+            if (barrier_ <= in_) barrier_ = 0;
         }
-        if (!any) {
+        if (!any && !catching_up_) {
             // An idle pane holds none of the queue's pages (at most one release per idle spell).
             if (now - last_output >= opt_.queue_idle) (void)queue_.release(64u << 10);
             std::unique_lock lk(mu_);
-            cv_.wait_for(lk, std::chrono::milliseconds(20), [this] { return stop_ || (barrier_ > 0 && fed_ >= barrier_) || !queue_.empty(); });
+            // A deferral waits for its calm window at most.
+            const auto nap = deferring_ ? std::min<Clock::duration>(std::chrono::milliseconds(20), opt_.calm_window / 4)
+                                        : Clock::duration(std::chrono::milliseconds(20));
+            cv_.wait_for(lk, nap, [this] { return stop_ || (barrier_ > 0 && in_ >= barrier_) || !queue_.empty(); });
         }
     }
 }
@@ -464,6 +669,9 @@ void HistoryWriter::stop(std::optional<uint64_t> ended_ms) {
     if (thread_.joinable()) thread_.join();
     if (store_) {
         while (pump(SIZE_MAX)) {
+        }
+        // The text of a deferral is stored before the end.
+        while (deferring_ && !catch_up_step()) {
         }
         const uint64_t now = store::now_unix_ms();
         if (ended_ms) {
@@ -483,7 +691,7 @@ void HistoryWriter::stop(std::optional<uint64_t> ended_ms) {
     {
         std::lock_guard lk(mu_);
         stopped_ = true;
-        stored_ = fed_;
+        stored_ = in_;
     }
     done_cv_.notify_all();
     if (!store_) return;

@@ -79,6 +79,17 @@ std::function<uint64_t(uint32_t)>& tree_memory_probe() {
 using Clock = std::chrono::steady_clock;
 using namespace std::chrono_literals;
 
+#if defined(KT_FAULTS) && defined(_WIN32) && defined(_MSC_VER)
+// host.exit.detach (fail): the exe's process-detach code hangs, as one does on a lock a killed
+// thread held. A host must end without running it (os::exit_now).
+std::atomic<bool> g_hang_at_detach{false};
+void hang_at_detach_if_asked() {
+    if (KT_FAULT_POINT("host.exit.detach")) g_hang_at_detach.store(true);
+}
+#else
+void hang_at_detach_if_asked() {}
+#endif
+
 constexpr std::size_t kMaxClientQueue = 1u << 20;   // lagging client: RESYNC
 constexpr std::size_t kMaxInputQueue = 1u << 20;    // PTY input backpressure
 constexpr std::size_t kJournalChunk = 32u << 10;
@@ -251,8 +262,9 @@ private:
     // Puts the pane to sleep with `rec` as its agent (no process to end): the clients see it
     // asleep and the first key starts it. For a restore of a pane that slept, and for a restore
     // that did not get the agent going while the shell waits idle.
+    // `title`: the pane's name while it sleeps (the agent's title when it last ran).
     void enter_sleep(const agents::AgentResume& rec, uint64_t since, uint64_t memory, const std::string& why,
-                     const std::string& wake_error = {});
+                     const std::string& title, const std::string& wake_error = {});
     // agents.restore_awake_within: why the restored agent comes back asleep (no window shows the
     // pane and it was idle longer), empty when it resumes.
     std::string lazy_restore_reason();
@@ -373,6 +385,13 @@ private:
     uint64_t asleep_since_ = 0;    // under mu_: Unix seconds the agent was ended
     uint64_t asleep_memory_ = 0;   // under mu_: what its process tree held then (bytes, 0 = unknown)
     std::string wake_error_;       // under mu_: why the last wake did not start it (it sleeps on)
+    // Under mu_: the pane's title as programs last set it (OSC 0/2), and the one it had while the
+    // sleeping agent ran: the agent clears its title when it ends, and the pane keeps its name.
+    std::string last_title_;
+    // The title the restored record had: the agent's while it ran. The restored shell may set its
+    // own at once (cmd.exe does), so a pane restored asleep takes this one.
+    std::string restored_title_;
+    std::string asleep_title_;
     std::atomic<bool> sleeping_{false};
     // Input is never held for long: from a wake until the agent is ready (then the held keys go
     // to it), kWakeAskGrace after its process runs when it is not ready by then, kWakeHoldMax at
@@ -517,11 +536,14 @@ Result<void> Host::setup() {
                 record_.history_id = rec->record->history_id.empty() ? o_.restore_from->str() : rec->record->history_id;
                 if (start_cwd.empty()) start_cwd = rec->record->cwd;
                 record_.title = rec->record->title;
+                last_title_ = rec->record->title;
+                restored_title_ = rec->record->title;
                 record_.tab_title = rec->record->tab_title;
                 record_.agent = rec->record->agent;
                 record_.agent_restore = rec->record->agent_restore;
                 record_.asleep_since = rec->record->asleep_since;
                 record_.asleep_memory = rec->record->asleep_memory;
+                record_.asleep_title = rec->record->asleep_title;
                 record_.active_unix = rec->record->active_unix;
                 record_.theme_fg = rec->record->theme_fg;
                 record_.theme_bg = rec->record->theme_bg;
@@ -980,7 +1002,8 @@ void Host::finish(bool delete_folder) {
         for (auto& c : clients_) c->conn->shutdown();
     }
     os::leak_report_at_exit();   // tests: what is live stays reachable (the Host is on main's stack)
-    std::_Exit(0);
+    hang_at_detach_if_asked();
+    os::exit_now(0);
 }
 
 void Host::on_shutdown(bool final, bool end_tree) {
@@ -1017,7 +1040,8 @@ void Host::on_shutdown(bool final, bool end_tree) {
     }
     // The shell gets SIGHUP (POSIX) or its console closes (Windows) when we exit.
     os::leak_report_at_exit();
-    std::_Exit(0);
+    hang_at_detach_if_asked();
+    os::exit_now(0);
 }
 
 // ------------------------------------------------------------------------------- PTY input
@@ -1235,6 +1259,7 @@ proto::ProcessInfo Host::process_info_locked(const Result<pty::Pid>& fg) {
         pi.asleep_since = asleep_since_;
         pi.asleep_memory = asleep_memory_;
         pi.wake_error = wake_error_;
+        pi.asleep_title = asleep_title_;
     }
     pi.hibernations = hibernations_.load();
     pi.agent_twin_pid = agent_twin_.load();
@@ -1387,20 +1412,26 @@ void Host::agents_loop() {
             }));
         }
     }
+    // delay=<ms>: the restored shell has started (and set its title) before this decision.
+    (void)KT_FAULT_POINT("host.agents.restore");
     if (restore_agent_) {
         uint64_t since = 0, memory = 0;
+        std::string slept_title, title;
         {
             std::lock_guard lk(mu_);
             since = record_.asleep_since;
             memory = record_.asleep_memory;
+            slept_title = record_.asleep_title;   // it slept before the restore: its name then
+            title = restored_title_;              // else the restored record's: it has not run since
         }
         const std::string lazy = o_.resume_run ? std::string() : lazy_restore_reason();
         if (since != 0 && !o_.resume_run) {
             // It slept when its host ended: it sleeps on, and the first key starts it.
-            enter_sleep(*restore_agent_, since, memory, "it slept before the restore");
+            enter_sleep(*restore_agent_, since, memory, "it slept before the restore",
+                        slept_title.empty() ? title : slept_title);
         } else if (!lazy.empty()) {
             // No window shows it and it sat idle: it comes back asleep, the first key starts it.
-            enter_sleep(*restore_agent_, unix_now_s(), 0, lazy);
+            enter_sleep(*restore_agent_, unix_now_s(), 0, lazy, title);
         } else {
             const uint64_t input_mark = last_input_ns_.load();
             const std::string outcome = keeper_->restore(*restore_agent_, o_.id.str());
@@ -1419,7 +1450,7 @@ void Host::agents_loop() {
                         enter_sleep(*restore_agent_, static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::seconds>(
                                                                                 std::chrono::system_clock::now().time_since_epoch())
                                                                                 .count()),
-                                    0, "the restore ended with: " + outcome, later ? outcome : std::string());
+                                    0, "the restore ended with: " + outcome, title, later ? outcome : std::string());
                         break;
                     }
                     std::this_thread::sleep_for(500ms);
@@ -1595,6 +1626,7 @@ bool Host::hibernate_agent(const char* why, bool& said) {
         asleep_ = rec;
         asleep_shown_ = false;
         wake_error_.clear();
+        asleep_title_ = last_title_;   // before the agent ends and clears it
     }
     {
         std::lock_guard hl(hold_mu_);
@@ -1629,6 +1661,7 @@ bool Host::hibernate_agent(const char* why, bool& said) {
         asleep_memory_ = memory;
         record_.asleep_since = asleep_since_;
         record_.asleep_memory = memory;
+        record_.asleep_title = asleep_title_;
         mark_record_dirty();
     }
     return true;
@@ -1661,7 +1694,7 @@ void Host::note_activity(const AgentSettings& s) {
 }
 
 void Host::enter_sleep(const agents::AgentResume& rec, uint64_t since, uint64_t memory, const std::string& why,
-                       const std::string& wake_error) {
+                       const std::string& title, const std::string& wake_error) {
     {
         std::lock_guard hl(hold_mu_);
         held_.clear();
@@ -1674,6 +1707,8 @@ void Host::enter_sleep(const agents::AgentResume& rec, uint64_t since, uint64_t 
         asleep_since_ = since;
         asleep_memory_ = memory;
         wake_error_ = wake_error;
+        asleep_title_ = title;
+        record_.asleep_title = title;
         record_.asleep_since = since;
         record_.asleep_memory = memory;
         mark_record_dirty();
@@ -1703,7 +1738,9 @@ std::size_t Host::release_held(bool deliver, std::string_view why) {
         asleep_.reset();
         asleep_shown_ = false;
         wake_error_.clear();
+        asleep_title_.clear();
         record_.asleep_since = record_.asleep_memory = 0;
+        record_.asleep_title.clear();
         mark_record_dirty();
     }
     const std::string who = rec ? rec->agent + " " + rec->session_id : std::string("the agent");
@@ -1803,7 +1840,9 @@ void Host::wake_agent() {
         asleep_.reset();
         asleep_shown_ = false;
         wake_error_.clear();
+        asleep_title_.clear();
         record_.asleep_since = record_.asleep_memory = 0;
+        record_.asleep_title.clear();
         mark_record_dirty();
     }
     if (dropped && rec) {
@@ -2219,6 +2258,8 @@ void Host::integration_loop() {
 void Host::title_changed(std::u8string_view t) {
     if (replaying_) return;
     const std::string s(reinterpret_cast<const char*>(t.data()), t.size());
+    // The terminal calls this while it is fed, under mu_ (as record_ below): no lock here.
+    last_title_ = s;
     if (record_.history) {
         record_.title = s;
         mark_record_dirty();
@@ -2708,3 +2749,21 @@ int host_main(int argc, char** argv, int i) {
 }
 
 }  // namespace kt::session
+
+#if defined(KT_FAULTS) && defined(_WIN32) && defined(_MSC_VER)
+// The exe's TLS callback: ExitProcess runs it with DLL_PROCESS_DETACH, TerminateProcess does not.
+#include <windows.h>
+extern "C" void NTAPI kt_host_tls_detach(PVOID, DWORD reason, PVOID) {
+    if (reason == DLL_PROCESS_DETACH && kt::session::g_hang_at_detach.load()) ::Sleep(INFINITE);
+}
+#ifdef _M_IX86
+#pragma comment(linker, "/INCLUDE:__tls_used")
+#pragma comment(linker, "/INCLUDE:_kt_host_tls_detach_ptr")
+#else
+#pragma comment(linker, "/INCLUDE:_tls_used")
+#pragma comment(linker, "/INCLUDE:kt_host_tls_detach_ptr")
+#endif
+#pragma const_seg(".CRT$XLF")
+extern "C" const PIMAGE_TLS_CALLBACK kt_host_tls_detach_ptr = kt_host_tls_detach;
+#pragma const_seg()
+#endif

@@ -549,6 +549,12 @@ uint64_t process_start_time(uint32_t pid) {
 
 void leak_report_at_exit() {}
 
+void exit_now(int code) {
+    std::fflush(nullptr);
+    ::TerminateProcess(::GetCurrentProcess(), static_cast<UINT>(code));
+    std::_Exit(code);   // not reached
+}
+
 bool process_matches(uint32_t pid, uint64_t start_time) {
     const uint64_t st = process_start_time(pid);
     return st != 0 && st == start_time;

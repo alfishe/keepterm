@@ -19,7 +19,10 @@
 //     catch-up after a crash (session/history_catchup.h);
 //   - flushes open blocks every few seconds so other processes can search them, and fsyncs
 //     them every durable_interval;
-//   - checks the store's usage against its limits every usage_interval (store/usage.h).
+//   - checks the store's usage against its limits every usage_interval (store/usage.h);
+//   - under a flood (defer_bytes within defer_window) stores the raw output only, and builds the
+//     text and the commands of it from the store's raw series once the output calms down: the
+//     same lines, seqs and times, later (session/history_defer.h).
 // Private panes and session.history=false never create one.
 #pragma once
 
@@ -75,6 +78,16 @@ struct HistoryWriterOptions {
     // session's cwd.
     std::function<std::string()> cwd;
     std::chrono::milliseconds usage_interval{60000};
+    // A flood: defer_bytes of output or more drained within defer_window, as much
+    // waiting in the queue, or the PTY waiting for the queue, starts a deferral; less than
+    // calm_bytes drained within calm_window, with less than that waiting and no PTY wait, ends it
+    // (calm_bytes = 0: only stop() ends it). defer_bytes = 0: never. catch_up_bytes: the most raw
+    // bytes one read of the catch-up takes.
+    std::size_t defer_bytes = 1u << 20;
+    std::chrono::milliseconds defer_window{100};
+    std::size_t calm_bytes = 256u << 10;
+    std::chrono::milliseconds calm_window{500};
+    std::size_t catch_up_bytes = 4u << 20;
     std::function<void(const store::UsageEvent&)> on_usage;  // on the storage thread
 };
 
@@ -89,10 +102,14 @@ struct HistoryWriterStats {
     uint64_t pipe_peak = 0;                           // the most bytes the pipe held
     uint64_t queue_releases = 0;                      // the queue gave its pages back while idle
     uint64_t queue_resident = 0;                      // bytes of the queue's ring in memory now
+    uint64_t deferrals = 0;                           // floods whose text was deferred
+    uint64_t deferred_bytes = 0;                      // raw bytes the catch-ups read back from the store
+    bool deferring = false;                           // a deferral is open now
 };
 
 class HistoryWriter final : private vt::TerminalSink {
 public:
+    using Clock = std::chrono::steady_clock;
     // Opens the store, makes the shadow from `term` (under `mu`) and starts the thread. The tap
     // starts after the rows already in the scrollback (a restored history is in the store already).
     static Result<std::unique_ptr<HistoryWriter>> start(HistoryWriterOptions o, std::mutex& mu, const vt::Terminal& term);
@@ -126,14 +143,31 @@ public:
 
 private:
     // One step for the store thread; its strings are in the batch's bytes.
+    // A catch-up's read of the raw series, run by the store thread.
+    struct ReadRequest {
+        uint64_t from = 0, upto = 0;  // [from, upto): what the shadow lacks
+        std::size_t max = 0;          // bytes; the last record may pass it
+        struct Rec {
+            uint64_t seq = 0, ts = 0;
+            std::size_t off = 0, len = 0;
+        };
+        std::string bytes;
+        std::vector<Rec> recs;        // in order, inside [from, upto)
+        bool done = false;            // under mu_
+    };
     struct Op {
-        enum class Type : uint8_t { raw, line, command_started, command_finished, flush, close, event };
+        enum class Type : uint8_t { raw, line, command_started, command_finished, flush, close, event, defer, read };
         Type type = Type::raw;
         bool flag = false;  // flush: durable; command_finished: has an exit code; close: ended
         bool barrier = false;  // flush: a checkpoint waits for it
+        bool resolve = false;  // flush: a deferral's text is all in; remove its snapshot after
         int exit_code = 0;
-        uint64_t seq = 0, ts = 0;  // flush: the offset stored with it; close: ended_ms
+        uint64_t seq = 0, ts = 0;  // flush: the offset stored with it; close: ended_ms; defer: from
         uint32_t off = 0, len = 0, off2 = 0, len2 = 0;
+        ReadRequest* read = nullptr;
+        // defer: the deferral file. Not in the batch's bytes: it holds no output, so the pipe's
+        // budget does not count it.
+        std::shared_ptr<const std::vector<std::byte>> file;
     };
     struct Batch {
         std::string bytes;
@@ -157,8 +191,16 @@ private:
     // Storage thread: one journal record into raw, the shadow, text and commands.
     void process(journal::Kind kind, uint64_t seq, uint64_t ts, std::span<const std::byte> payload);
     void fill_gap(uint64_t from, uint64_t to);
+    // Shadow thread, the deferral: the output rate; the snapshot at the first raw
+    // record of a flood; one read of the store fed to the shadow, true once it reached in_.
+    void note_drain(Clock::time_point now, std::size_t bytes);
+    void start_deferral();
+    bool catch_up_step();
+    void apply_deferred_events(uint64_t upto);
+    // Store thread.
+    void read_raw(ReadRequest& q);
     // Shadow thread: a resize event at fed_ when the size differs from the last one stored.
-    void size_event(vt::GridSize g, uint64_t ts);
+    void size_event(vt::GridSize g, uint64_t seq, uint64_t ts);
     void collect(uint64_t ts);
     void check_usage(uint64_t now_ms);
     void publish_stats();
@@ -185,6 +227,39 @@ private:
     // Storage thread (and stop() after the join).
     uint64_t next_raw_ = UINT64_MAX;  // the raw kind's end: output before it is stored already
     uint64_t fed_ = 0;                // the stream offset the shadow has consumed up to
+    uint64_t in_ = 0;                 // the stream offset taken from the queue (fed_ unless deferring)
+    // The deferral: a flood was seen (the next raw record starts one); the text is
+    // deferred; the shadow is being fed from the store; resizes taken while deferring.
+    bool flood_ = false, deferring_ = false, catching_up_ = false;
+    struct DeferredSize {
+        uint64_t seq = 0, ts = 0;
+        vt::GridSize size{0, 0};
+    };
+    std::deque<DeferredSize> deferred_sizes_;
+    // The output of the last `window`, with its sum (amortized O(1) a record).
+    struct RateWindow {
+        std::chrono::milliseconds window{0};
+        std::deque<std::pair<Clock::time_point, std::size_t>> q;
+        std::size_t sum = 0;
+        void add(Clock::time_point now, std::size_t n) {
+            q.emplace_back(now, n);
+            sum += n;
+            trim(now);
+        }
+        std::size_t within(Clock::time_point now) {
+            trim(now);
+            return sum;
+        }
+        void trim(Clock::time_point now) {
+            while (!q.empty() && now - q.front().first > window) {
+                sum -= q.front().second;
+                q.pop_front();
+            }
+        }
+    };
+    RateWindow flood_rate_, calm_rate_;
+    uint64_t queue_waits_seen_ = 0;
+    uint64_t deferrals_ = 0, deferred_bytes_ = 0;
     vt::GridSize last_size_{0, 0};    // of the last resize event (0x0: none yet)
     uint64_t record_end_ = 0, record_ts_ = 0;  // the record being fed: its commands' seq and time
     bool filling_ = false;
@@ -192,6 +267,10 @@ private:
     uint64_t gaps_ = 0, gap_filled_ = 0, gap_lost_ = 0, raw_bytes_ = 0;
     std::unique_ptr<Batch> open_batch_;
     std::size_t batch_bytes_ = 64u << 10;
+    // Store thread: the open deferral could not write its snapshot, so the stored watermark stays
+    // at its start until it is resolved (a checkpoint must not pass text a recovery cannot make).
+    bool defer_unsafe_ = false;
+    uint64_t defer_from_ = 0;
 
     // The pipe, under pipe_mu_.
     mutable std::mutex pipe_mu_;

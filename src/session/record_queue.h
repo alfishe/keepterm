@@ -84,6 +84,10 @@ public:
         const std::size_t need = align8(bytes) + records * (kHeader + 8) + 2 * (kHeader + journal::kMaxPayload + 8);
         return need < cap_ ? need : cap_;
     }
+    // Consumer side: the bytes of the records not drained yet.
+    std::size_t used_bytes() const {
+        return static_cast<std::size_t>(tail_.load(std::memory_order_acquire) - head_.load(std::memory_order_relaxed));
+    }
     std::size_t free_bytes() const {
         return cap_ - static_cast<std::size_t>(tail_.load(std::memory_order_relaxed) - head_.load(std::memory_order_acquire));
     }

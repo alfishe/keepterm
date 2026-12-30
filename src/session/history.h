@@ -61,6 +61,7 @@ struct RecoveryRecord {
     // and what its process tree held then (bytes, 0 = unknown).
     uint64_t asleep_since = 0;
     uint64_t asleep_memory = 0;
+    std::string asleep_title;   // the pane's title while the agent ran ("" = none)
     // Unix seconds of the pane's last input or agent output (agents.restore_awake_within; written
     // at most every minute while it changes, carried over by restores). 0 = unknown.
     uint64_t active_unix = 0;

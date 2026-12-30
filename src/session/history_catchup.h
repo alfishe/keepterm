@@ -28,6 +28,7 @@
 
 #include "base/error.h"
 #include "session/history.h"
+#include "session/history_defer.h"
 #include "store/catalog.h"
 #include "store/file_io.h"
 #include "store/projection.h"
@@ -80,6 +81,8 @@ struct CatchUpStats {
     uint64_t lines_skipped = 0;     // text lines the store had
     bool text_misaligned = false;   // the stored lines did not match the replay
     uint64_t commands = 0;          // command rows added
+    bool deferred = false;          // the text came from the series' deferral snapshot
+    bool deferred_lost = false;     // there was one, unreadable: the text after it is missing
 };
 
 struct CatchUpOptions {
@@ -89,6 +92,11 @@ struct CatchUpOptions {
     std::string cwd;                // for replayed commands
 };
 
+// While the series has a deferral snapshot (session/history_defer.h) the text and the commands
+// come from it and the store's raw series (complete once the journal's raw is in), not from the
+// checkpoint: the journal's replay restores the screen only. The snapshot is removed when its
+// text is stored durably. Not for a folder the series went past (its successor's deferral).
+//
 // Replays a session folder and stores what the store lacks. The caller holds the series lock.
 // The object is the replayed terminal's sink unless run() gets another one; that
 // sink forwards OSC 133 command callbacks to command_started() and command_finished() while
@@ -114,6 +122,17 @@ private:
     void fed(vt::Terminal& t, uint64_t ts_ms) override;
     void fail(const Error& e);
     void store_events(const journal::Contents& jc);
+    // The deferral's replay: its snapshot, then the store's raw series and resizes after it.
+    void replay_deferral();
+    void tap_lines(vt::Terminal& t, uint64_t seq, uint64_t ts);
+    // The deferral terminal's sink: its commands, its folder.
+    struct DeferredSink final : vt::TerminalSink {
+        HistoryCatchUp* c = nullptr;
+        void reply(std::span<const std::byte>) override {}
+        void cwd_changed(const vt::CwdReport& r) override;
+        void command_started(std::u8string_view line) override;
+        void command_finished(std::optional<int> exit_code) override;
+    };
 
     store::SessionStore& store_;
     CommandLog commands_;
@@ -124,6 +143,12 @@ private:
     uint64_t last_ts_ = 0, skip_ = 0, record_end_ = 0;
     std::string last_stored_, buf_;
     std::optional<Error> err_;
+    std::optional<Deferral> deferral_;
+    bool had_deferral_ = false, deferred_active_ = false, superseded_ = false;
+    uint64_t raw_end_before_ = 0, journal_end_ = 0;
+    std::string deferred_cwd_;
+    DeferredSink deferred_sink_;
+    std::unique_ptr<vt::Terminal> deferred_term_;
 };
 
 }  // namespace kt::session

@@ -2,6 +2,16 @@
 
 #ifdef KT_FAULTS
 
+#ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
+
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -129,6 +139,10 @@ bool hit(std::string_view name) {
         case Action::abort:
             std::fprintf(stderr, "fault: abort at %.*s\n", static_cast<int>(name.size()), name.data());
             std::fflush(stderr);
+#ifdef _WIN32
+            // Like a kill: ExitProcess would run the DLLs' detach code, which can hang (os::exit_now).
+            ::TerminateProcess(::GetCurrentProcess(), 86);
+#endif
             std::_Exit(86);
         case Action::hang:
             for (;;) std::this_thread::sleep_for(std::chrono::hours(1));

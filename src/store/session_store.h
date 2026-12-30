@@ -63,6 +63,7 @@ public:
 
     bool writes_stopped() const { return stopped_.load(); }
     const std::string& id() const { return session_.id; }
+    const std::filesystem::path& dir() const { return dir_; }  // the series folder, root/<id>
     SessionStoreStats stats() const;
     // The watermark of `kind`: the seq past the last record the store holds (raw:
     // past its last byte; other kinds: last seq + 1), 0 when empty. From the files: the open
