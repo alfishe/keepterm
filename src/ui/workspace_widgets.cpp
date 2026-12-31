@@ -531,6 +531,7 @@ PaneFrame::PaneFrame(MainView& mv, PaneKey pane) : Widget("pane"), mv_(mv), pane
     auto twin = std::make_unique<Badge>("", Icon::alert, Tone::warning, "agent_twin");
     twin->style().position = LayoutStyle::Position::Absolute;
     twin->style().inset_r = twin->style().fit_h = true;
+    twin->set_prominent(true);   // easy to miss at the small size, and it means lost history
     twin_pill_ = &add(std::move(twin));
     twin_pill_->set_visible(false);
     auto ex = row("exited", 8);
@@ -623,11 +624,12 @@ void PaneFrame::update(const PaneItem& p, bool focused, bool multi, bool zoomed)
     twin_pill_->set_visible(twin);
     if (twin) {
         const std::string where = p.agent_twin.empty() ? std::string(tr("another terminal")) : "\xe2\x80\x9c" + p.agent_twin + "\xe2\x80\x9d";
-        twin_pill_->set_text(std::string(tr("This conversation also runs in ")) + where);
+        twin_pill_->set_text(std::string(tr("Also runs in ")) + where);
         twin_pill_->set_tooltip(std::string(tr("The same agent conversation runs in ")) + where + std::string(tr(
             " too, which opened it first (process ")) + std::to_string(p.agent_twin_pid) + std::string(tr(
             "). Two sessions on one conversation write over each other's history: end the agent in one of them.")));
-        twin_pill_->style().inset = Insets{0, show_header ? 28.0f : 8.0f, 10, 0};   // below the header
+        // Below the header; at least 40 DIP from the left, so a narrow pane keeps its lines' start.
+        twin_pill_->style().inset = Insets{40, show_header ? 28.0f : 8.0f, 10, 0};
     }
     exit_box_->set_visible(p.exited);
     const bool asleep = !p.exited && !p.asleep.empty();

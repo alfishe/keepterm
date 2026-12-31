@@ -348,6 +348,10 @@ public:
     void set_icon(Icon);
     void set_tone(Tone);
     void set_filled(bool f) { filled_ = f; invalidate_paint(); }   // surface fill and border
+    // A warning the user must not miss: body-size bold text, a larger icon, the tone's color
+    // as the fill's tint and its border, the text in the theme's foreground.
+    void set_prominent(bool on);
+    bool prominent() const { return prominent_; }
     void paint(PaintContext&) const override;
     std::string describe() const override { return text_; }
 
@@ -359,6 +363,7 @@ private:
     Icon icon_;
     Tone tone_;
     bool filled_ = true;
+    bool prominent_ = false;
     mutable TextRunPtr run_;
 };
 

@@ -88,8 +88,9 @@ else()
         install(FILES "${kt_license}" DESTINATION share/doc/keepterm)
     endif()
     # Shell completions: what `keepterm completion <shell>` prints (src/app/cli_commands.cpp).
-    # Not in sanitizer trees: the binary runs at build time there, and nothing is packaged.
-    if(NOT KT_SANITIZE)
+    # Not in sanitizer trees: the binary runs at build time there, and nothing is packaged. Not in
+    # a cross build either unless it has an emulator (CMAKE_CROSSCOMPILING_EMULATOR) to run it.
+    if(NOT KT_SANITIZE AND (NOT CMAKE_CROSSCOMPILING OR CMAKE_CROSSCOMPILING_EMULATOR))
         # zsh's script is bashcompinit-based (an eval line in .zshrc), not a site-functions file.
         set(kt_comp "${CMAKE_BINARY_DIR}/package/completions")
         # A private home: the build touches nothing of the user's (and works where HOME is read-only).
@@ -98,8 +99,8 @@ else()
             XDG_CACHE_HOME=${kt_comp}/home/.cache XDG_RUNTIME_DIR=${kt_comp}/home/run)
         add_custom_command(OUTPUT ${kt_comp}/keepterm.bash ${kt_comp}/keepterm.fish
             COMMAND ${CMAKE_COMMAND} -E make_directory ${kt_comp}/home/run
-            COMMAND ${kt_comp_env} $<TARGET_FILE:keepterm> completion bash > ${kt_comp}/keepterm.bash
-            COMMAND ${kt_comp_env} $<TARGET_FILE:keepterm> completion fish > ${kt_comp}/keepterm.fish
+            COMMAND ${kt_comp_env} ${CMAKE_CROSSCOMPILING_EMULATOR} $<TARGET_FILE:keepterm> completion bash > ${kt_comp}/keepterm.bash
+            COMMAND ${kt_comp_env} ${CMAKE_CROSSCOMPILING_EMULATOR} $<TARGET_FILE:keepterm> completion fish > ${kt_comp}/keepterm.fish
             DEPENDS keepterm VERBATIM)
         add_custom_target(kt_completions ALL DEPENDS ${kt_comp}/keepterm.bash ${kt_comp}/keepterm.fish)
         install(FILES ${kt_comp}/keepterm.bash DESTINATION share/bash-completion/completions RENAME keepterm)

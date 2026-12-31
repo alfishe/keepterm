@@ -7,6 +7,11 @@ start a new empty `[Unreleased]`, and push the tag `vX.Y.Z`.
 
 ## [Unreleased]
 
+- **The warning that a conversation also runs in another tab is hard to miss now.** The pill over an
+  agent's pane that says the same conversation is open elsewhere (two writers lose each other's
+  history) was small, grey and easy to overlook. It is now body-size bold text with a larger icon on a
+  warning-tinted background with a border, reads "Also runs in “project › tab”", and in a narrow pane it
+  stays inside the pane and shortens the name with an ellipsis.
 - **Fixed: a sleeping agent's tab lost its name.** When keepterm puts an idle agent to sleep, the agent
   clears its terminal title as it ends, so the sidebar and the tab showed the folder's name instead of
   the conversation's. The pane now keeps the title it had while the agent ran, across a restart too,

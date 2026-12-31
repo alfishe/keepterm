@@ -260,7 +260,6 @@ void encode(const Hello& m, std::vector<std::byte>& out) {
 Result<void> decode(std::span<const std::byte> payload, Hello& m) {
     m = Hello{};
     m.magic = 0;
-    bool session_bad = false;
     auto r = for_fields(payload, [&](const TlvField& f) {
         switch (f.tag) {
             case 1: return tlv_u32(f, m.magic);
@@ -284,10 +283,7 @@ Result<void> decode(std::span<const std::byte> payload, Hello& m) {
                 std::string s;
                 if (!tlv_str(f, s, 64)) return false;
                 auto id = SessionId::parse(s);
-                if (!id) {
-                    session_bad = true;
-                    return false;
-                }
+                if (!id) return false;
                 m.session = *id;
                 return true;
             }

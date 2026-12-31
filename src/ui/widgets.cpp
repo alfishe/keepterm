@@ -1033,29 +1033,61 @@ void Badge::set_tone(Tone t) {
     invalidate_paint();
 }
 
+void Badge::set_prominent(bool on) {
+    if (on == prominent_) return;
+    prominent_ = on;
+    run_.reset();
+    invalidate_layout();
+}
+
+namespace {
+
+struct BadgeMetrics {
+    TextStyle style;
+    float pad, icon, gap, min_h, vpad;
+};
+
+BadgeMetrics badge_metrics(bool prominent) {
+    return prominent ? BadgeMetrics{TextStyle::body_bold, 10, 16, 6, 26, 10} : BadgeMetrics{TextStyle::small, 6, 12, 3, 16, 4};
+}
+
+}  // namespace
+
 Size Badge::intrinsic_size(Size) const {
     Window* win = window();
-    if (!win) return {40, 18};
-    const FontRole role = role_for(win->theme(), TextStyle::small);
+    const BadgeMetrics m = badge_metrics(prominent_);
+    if (!win) return {40, m.min_h + 2};
+    const FontRole role = role_for(win->theme(), m.style);
     run_ = win->text().shape(text_, role, win->scale());
-    float w = std::ceil(run_->width()) + 12;
-    if (icon_ != Icon::none) w += 12.0f + (text_.empty() ? 0.0f : 3.0f);
-    const float h = std::ceil((run_->height() + 4) * win->scale()) / win->scale();
-    return {w, std::max(16.0f, h)};
+    float w = std::ceil(run_->width()) + 2 * m.pad;
+    if (icon_ != Icon::none) w += m.icon + (text_.empty() ? 0.0f : m.gap);
+    const float h = std::ceil((run_->height() + m.vpad) * win->scale()) / win->scale();
+    return {w, std::max(m.min_h, h)};
 }
 
 void Badge::paint(PaintContext& p) const {
     const Theme& t = p.theme;
     const Rect b = local_bounds();
-    if (filled_) p.dl.round_rect(b, std::min(6.0f, b.h / 2), t.surface, 1, t.border);
+    const BadgeMetrics m = badge_metrics(prominent_);
     const Color c = tone_color(t, tone_);
-    float x = 6;
-    if (icon_ != Icon::none) {
-        p.dl.icon(icon_, 12, {x, px_round((b.h - 12) / 2, p.scale)}, c);
-        x += 15;
+    if (prominent_) {
+        p.dl.round_rect(b, std::min(8.0f, b.h / 2), over(c.with_alpha(0.22f), t.surface_raised), 1.5f, c);
+    } else if (filled_) {
+        p.dl.round_rect(b, std::min(6.0f, b.h / 2), t.surface, 1, t.border);
     }
-    if (!run_) run_ = p.text.shape(text_, role_for(t, TextStyle::small), p.scale);
-    if (!text_.empty()) p.dl.text(run_, {x, px_round((b.h - run_->height()) / 2 + run_->ascent(), p.scale)}, c);
+    float x = m.pad;
+    if (icon_ != Icon::none) {
+        p.dl.icon(icon_, m.icon, {x, px_round((b.h - m.icon) / 2, p.scale)}, c);
+        x += m.icon + m.gap;
+    }
+    const FontRole role = role_for(t, m.style);
+    if (!run_) run_ = p.text.shape(text_, role, p.scale);
+    if (text_.empty()) return;
+    // A prominent pill narrower than its text (a small pane): the text ends in an ellipsis inside it.
+    const float room = b.w - x - m.pad;
+    const bool cut = prominent_ && run_->width() > room + 0.5f;
+    const TextRunPtr shown = cut ? p.text.ellipsize(text_, role, p.scale, std::max(0.0f, room)) : run_;
+    p.dl.text(shown, {x, px_round((b.h - shown->height()) / 2 + shown->ascent(), p.scale)}, prominent_ ? t.fg : c);
 }
 
 // ---------------------------------------------------------------- Gauge

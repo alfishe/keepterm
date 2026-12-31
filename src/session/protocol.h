@@ -509,6 +509,8 @@ public:
     // Drops consumed bytes; call after the FrameView from next() is no longer used.
     void compact();
     std::size_t buffered() const { return buf_.size() - pos_; }
+    // Bytes held, consumed ones included: what compact() gives back.
+    std::size_t held() const { return buf_.size(); }
 
 private:
     std::vector<std::byte> buf_;
